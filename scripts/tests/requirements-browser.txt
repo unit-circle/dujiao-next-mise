@@ -1,0 +1,2 @@
+# Optional local browser fixture; not needed by the deployed shop.
+bcrypt==4.3.0

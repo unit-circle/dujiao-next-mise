@@ -1,0 +1,106 @@
+name: Release Mise
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mise-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: verify
+    if: github.repository == 'unit-circle/dujiao-next-mise'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate release tag and commit
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+mise\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 "$RELEASE_TAG")"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.11.1'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build packages from the verified tag
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: v2.20.0
+          args: release --clean --skip=publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOTOOLCHAIN: local
+
+      - name: Verify complete tagged source and all deployment checksums
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          git diff --exit-code -- go.mod go.sum frontend/admin/pnpm-lock.yaml frontend/user/pnpm-lock.yaml
+          python3 - <<'PY'
+          import hashlib, os, pathlib, subprocess, tarfile
+          tag = os.environ['RELEASE_TAG']
+          dist = pathlib.Path('dist')
+          checksums = {}
+          for line in (dist / f'dujiao-next_{tag[1:]}_checksums.txt').read_text().splitlines():
+              checksum, name = line.split(None, 1)
+              checksums[name.lstrip('*')] = checksum
+          for name, path in [
+              (f'dujiao-next_{tag}_Linux_x86_64.tar.gz', dist / f'dujiao-next_{tag}_Linux_x86_64.tar.gz'),
+              (f'dujiao-next_{tag}_source.tar.gz', dist / f'dujiao-next_{tag}_source.tar.gz'),
+              ('dujiao-next-manager.sh', pathlib.Path('scripts/dujiao-next-manager.sh')),
+          ]:
+              assert checksums.get(name) == hashlib.sha256(path.read_bytes()).hexdigest(), name
+          with tarfile.open(dist / f'dujiao-next_{tag}_source.tar.gz') as source:
+              prefix = f'dujiao-next-{tag}/'
+              files = {item.name[len(prefix):]: item for item in source if item.isfile() and item.name.startswith(prefix)}
+              tracked = subprocess.check_output(['git', 'ls-files', '-z']).decode().rstrip('\0').split('\0')
+              assert set(files) == set(tracked), 'Source archive differs from the complete tagged tree'
+              for name in tracked:
+                  assert source.extractfile(files[name]).read() == pathlib.Path(name).read_bytes(), name
+          with tarfile.open(dist / f'dujiao-next_{tag}_Linux_x86_64.tar.gz') as package:
+              names = set(package.getnames())
+              for name in ['dujiao-next', 'LICENSE', 'README.md', 'config.yml.example']:
+                  assert name in names, name
+          PY
+
+      - name: Publish the verified release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          printf 'Built from commit `%s` after complete CI verification.\n\nThe source archive includes the full tagged tree, tests, dependency locks and build scripts. The checksum file covers the Linux package, source archive and installer. This Mise build keeps official binary auto-update disabled.\n' "$GITHUB_SHA" > dist/release-notes.md
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file dist/release-notes.md \
+            "dist/dujiao-next_${RELEASE_TAG}_Linux_x86_64.tar.gz" \
+            "dist/dujiao-next_${RELEASE_TAG}_source.tar.gz" \
+            "dist/dujiao-next_${RELEASE_TAG#v}_checksums.txt" \
+            scripts/dujiao-next-manager.sh

@@ -1,0 +1,201 @@
+package directquote
+
+import (
+	"context"
+	"encoding/base64"
+	"strings"
+	"testing"
+	"time"
+
+	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	"github.com/dujiao-next/internal/shared/misequote"
+)
+
+type quoteGatewayFake struct {
+	reads, binds int
+	received     map[string]string
+	wrongSKU     bool
+	expires      time.Time
+	rate         string
+	status       string
+}
+
+func (f *quoteGatewayFake) Resolve(_ context.Context, _ string, tier string) (ordercontract.DirectTarget, error) {
+	target := ordercontract.DirectTarget{ConnectionID: 3, ProductID: 18, SKUID: 38, SKU: "chatgpt-plus-us-direct", Retail: "150.00", Fields: []ordercontract.QuoteField{{Key: "session", Label: "Account", Type: "credential"}, {Key: "billing_name", Label: "Name", Optional: true}}}
+	if tier != "" {
+		var ok bool
+		target.SKU, ok = misequote.UpgradeSKU(tier)
+		if !ok {
+			return ordercontract.DirectTarget{}, ErrDirectQuote
+		}
+		target.Retail = ""
+	}
+	return target, nil
+}
+func (f *quoteGatewayFake) Start(_ context.Context, _ ordercontract.DirectTarget, inputs map[string]string) (string, time.Time, error) {
+	f.received = inputs
+	return "synthetic-request", f.expires, nil
+}
+func (f *quoteGatewayFake) Read(_ context.Context, target ordercontract.DirectTarget, _ string) (*misequote.DirectQuoteStatus, error) {
+	f.reads++
+	if f.status == "declined" {
+		return &misequote.DirectQuoteStatus{Status: "declined", DeclineCode: "quote_blocked_region"}, nil
+	}
+	if f.status == "pending" || f.status == "expired" {
+		return &misequote.DirectQuoteStatus{Status: f.status}, nil
+	}
+	sku := target.SKU
+	if f.wrongSKU {
+		sku = "different-direct"
+	}
+	rate := f.rate
+	if rate == "" {
+		rate = "7"
+	}
+	return &misequote.DirectQuoteStatus{
+		Status: "quoted", AccountMask: "a***@example.test", EligibilitySummary: "Eligible for this synthetic offer",
+		Quote: &misequote.Quote{ConnectionID: 3, ID: "synthetic-quote", SKU: sku, Title: "Synthetic product", Currency: "USD", Total: "1000", CNYRate: rate, ExpiresAt: f.expires},
+	}, nil
+}
+func (f *quoteGatewayFake) Bind(target ordercontract.DirectTarget, userID uint, q misequote.Quote) (misequote.Binding, error) {
+	f.binds++
+	return misequote.Binding{Quote: q, UserID: userID, Retail: target.Retail}, nil
+}
+
+type quoteOrderFake struct {
+	calls   int
+	binding misequote.Binding
+}
+
+func (f *quoteOrderFake) CreateMiseOrder(b misequote.Binding, _ string) (*orderdomain.Order, error) {
+	f.calls++
+	f.binding = b
+	return &orderdomain.Order{ID: 100, UserID: b.UserID}, nil
+}
+
+func TestDirectQuoteAuthorizationAndNoCredentialInTicket(t *testing.T) {
+	g := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute)}
+	o := &quoteOrderFake{}
+	s := NewDirectQuoteService(g, o, strings.Repeat("test-only-", 8))
+	r, err := s.Create(context.Background(), 10, ordercontract.DirectQuoteInput{SKUCode: "chatgpt-plus-us-code", Consent: true, Inputs: map[string]string{"session": "synthetic-sensitive-value", "billing_name": ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(r.Ticket, ".")[1])
+	if strings.Contains(string(payload), "synthetic-sensitive-value") {
+		t.Fatal("credential persisted in ticket")
+	}
+	if _, ok := g.received["billing_name"]; ok {
+		t.Fatal("empty optional input forwarded")
+	}
+	if _, err = s.Status(context.Background(), 11, r.Ticket); err == nil || g.reads != 0 {
+		t.Fatal("another buyer could read quote")
+	}
+	if _, err = s.Order(context.Background(), 11, r.Ticket, "127.0.0.1"); err == nil || g.binds != 0 || o.calls != 0 {
+		t.Fatal("another buyer could buy quote")
+	}
+	if _, err = s.Status(context.Background(), 10, r.Ticket+"invalid"); err == nil {
+		t.Fatal("tampered ticket accepted")
+	}
+	status, err := s.Status(context.Background(), 10, r.Ticket)
+	if err != nil || status.Amount != "150.00" || status.Currency != "CNY" {
+		t.Fatalf("retail changed: %+v %v", status, err)
+	}
+	if _, err = s.Order(context.Background(), 10, r.Ticket, "127.0.0.1"); err != nil || o.calls != 1 || o.binding.Retail != "150.00" {
+		t.Fatalf("valid purchase failed: %v", err)
+	}
+}
+
+func TestDirectQuoteRejectsChangedSKUAndExpiredQuote(t *testing.T) {
+	g := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute)}
+	o := &quoteOrderFake{}
+	s := NewDirectQuoteService(g, o, strings.Repeat("test-only-", 8))
+	r, err := s.Create(context.Background(), 10, ordercontract.DirectQuoteInput{Consent: true, Inputs: map[string]string{"session": "synthetic"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.wrongSKU = true
+	if _, err = s.Order(context.Background(), 10, r.Ticket, ""); err == nil {
+		t.Fatal("mismatched sku accepted")
+	}
+	g.wrongSKU = false
+	g.expires = time.Now().Add(20 * time.Second)
+	if _, err = s.Order(context.Background(), 10, r.Ticket, ""); err == nil || o.calls != 0 {
+		t.Fatal("near-expired quote accepted")
+	}
+}
+
+func TestDirectQuoteValidatesProviderFields(t *testing.T) {
+	fields := []ordercontract.QuoteField{{Key: "quantity", Type: "integer_step", Min: 250, Max: 2500, Step: 250}, {Key: "region", Type: "select", Options: []string{"US", "PH"}}}
+	for _, raw := range []map[string]string{{"quantity": "251", "region": "US"}, {"quantity": "500", "region": "unknown"}, {"quantity": "500", "region": "US", "injected": "bad"}} {
+		if _, err := normalizeDirectInputs(fields, raw); err == nil {
+			t.Fatalf("invalid inputs accepted: %+v", raw)
+		}
+	}
+	if _, err := normalizeDirectInputs(fields, map[string]string{"quantity": "500", "region": "US"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectQuotePricesUpgradePlansAndPreservesOrdinaryRetail(t *testing.T) {
+	for _, tc := range []struct{ tier, want string }{
+		{"plus", "76.80"}, {"100", "106.80"}, {"200", "116.80"}, {"500", "196.80"}, {"", "150.00"},
+	} {
+		t.Run("tier="+tc.tier, func(t *testing.T) {
+			g := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute), rate: "6.68"}
+			o := &quoteOrderFake{}
+			s := NewDirectQuoteService(g, o, strings.Repeat("test-only-", 8))
+			input := ordercontract.DirectQuoteInput{UpgradeTier: tc.tier, Consent: true, Inputs: map[string]string{"session": "synthetic"}}
+			if tc.tier == "" {
+				input.SKUCode = "chatgpt-plus-us-code"
+			}
+			r, err := s.Create(context.Background(), 10, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, err := s.Status(context.Background(), 10, r.Ticket)
+			if err != nil || status.Amount != tc.want || status.Currency != "CNY" {
+				t.Fatalf("unexpected customer quote: %+v %v", status, err)
+			}
+			if _, err := s.Order(context.Background(), 10, r.Ticket, "127.0.0.1"); err != nil || o.calls != 1 || o.binding.Retail != tc.want {
+				t.Fatalf("order differs from quoted amount: binding=%+v err=%v", o.binding, err)
+			}
+		})
+	}
+}
+
+func TestDirectQuoteDisplaysEligibilityAndBlocksUnquotedOrders(t *testing.T) {
+	ctx := context.Background()
+	gateway := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute)}
+	orders := &quoteOrderFake{}
+	service := NewDirectQuoteService(gateway, orders, strings.Repeat("test-only-", 8))
+	started, err := service.Create(ctx, 10, ordercontract.DirectQuoteInput{SKUCode: "chatgpt-plus-us-code", Consent: true, Inputs: map[string]string{"session": "synthetic-value"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"pending", "declined", "expired"} {
+		gateway.status = state
+		result, err := service.Status(ctx, 10, started.Ticket)
+		if err != nil || result.Status != state || result.Amount != "" || result.AccountMask != "" || result.EligibilitySummary != "" {
+			t.Fatalf("unexpected %s result: %+v %v", state, result, err)
+		}
+		if state == "declined" && result.DeclineCode != "quote_blocked_region" {
+			t.Fatal("known rejection reason not returned")
+		}
+		if _, err := service.Order(ctx, 10, started.Ticket, "127.0.0.1"); err == nil {
+			t.Fatalf("unexpected order for %s quote", state)
+		}
+	}
+	gateway.status = "quoted"
+	result, err := service.Status(ctx, 10, started.Ticket)
+	if err != nil || result.Amount != "150.00" || result.AccountMask != "a***@example.test" || result.EligibilitySummary != "Eligible for this synthetic offer" {
+		t.Fatalf("unexpected quoted result: %+v %v", result, err)
+	}
+	if orders.calls != 0 || gateway.binds != 0 {
+		t.Fatal("unquoted order was created")
+	}
+	if _, err := service.Order(ctx, 10, started.Ticket, "127.0.0.1"); err != nil || orders.calls != 1 {
+		t.Fatalf("valid quote could not create order: %v", err)
+	}
+}
