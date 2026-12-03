@@ -473,10 +473,6 @@ if [[ $(id -u) -eq 0 ]] && command -v jq >/dev/null 2>&1; then
   assert_not_contains "state never stores bootstrap password" "$state_json" "Adm\"in\\Pass123"
 
   printf 'original admin config' > "$CONFIG_FILE"
-  APP_PORT=8080
-  ADMIN_PATH=/dj-safe
-  DOMAIN=shop.example.com
-  CERT_NAME=dujiao-next-test
   deny_sequence="${TEST_TMP}/deny-sequence"
   if (
     write_final_nginx_site() { printf '%s,%s\n' "$4" "${5:-}" >> "$deny_sequence"; }
@@ -485,7 +481,8 @@ if [[ $(id -u) -eq 0 ]] && command -v jq >/dev/null 2>&1; then
     verify_local_admin_path() { [[ "$2" == "/dj-safe" ]]; }
     restore_application_config() { cp "$1" "$CONFIG_FILE"; }
     wait_for_local_health() { return 0; }
-    apply_admin_path_change "/new-admin"
+    APP_PORT=8080 ADMIN_PATH=/dj-safe DOMAIN=shop.example.com CERT_NAME=dujiao-next-test \
+      apply_admin_path_change "/new-admin"
   ); then
     fail "health failure triggers admin-path rollback"
   else
