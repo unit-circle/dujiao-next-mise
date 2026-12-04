@@ -1,6 +1,6 @@
 # Dujiao-Next Mise
 
-基于 [Dujiao-Next](https://github.com/dujiao-next/dujiao-next) `v1.6.1` 的数字商品商城，包含完整 Go 后端、Vue 用户前台和管理后台。本分支增加 Mise 供应商接入、直接交付、动态升级报价、Codex 自定义额度和用户 Passkey。
+基于 [Dujiao-Next](https://github.com/dujiao-next/dujiao-next) `v1.6.1` 的数字商品商城，包含完整 Go 后端、Vue 用户前台和管理后台。当前版本为 `v1.6.1+mise.14`，提供 Mise 供应商接入、直接交付、动态升级报价、Codex 自定义额度、接码业务、团队账户和订单售后。
 
 **这是可自行部署的程序。** 仓库和安装包不包含店铺数据库、订单、客户资料、供应商密钥、支付配置、SMTP 账号或后台密码。安装后请使用自己的资料完成配置。
 
@@ -14,10 +14,15 @@
 - 直接交付先核查账号并取得供应商报价，再用本站钱包或已配置渠道收款；刷新恢复原订单。
 - ChatGPT 升级包含 Plus、Pro 100、Pro 200、Pro 500；Codex 支持固定档位及 250–250,000、步长 250 的直接交付额度。
 - 账号资料提交后清空，不写入浏览器存储；目标邮箱仅在当前页面内存展示，并标注来自本次输入。供应商核查结果单独展示。
-- 用户 Passkey、TOTP、退出其他设备，以及订单、钱包、邀请和安全设置入口。
+- 账户概览、Passkey、TOTP、活跃设备列表及单设备/全部设备退出；团队共享主账户钱包，由主账户分配购买权限和累计消费上限。
+- 邮箱验证后认领游客订单与可核实款项、低余额邮件提醒、已结算佣金转入钱包，以及可配置的余额提现申请和人工审核流程。
+- 独立接码商品支持付款后次数直接到账或卡密交付；用户在 `/sms` 兑换、获取号码、查看验证码与历史记录，后台管理可售容量和本店卡密。
+- 折叠订单卡片、商品交付详情弹窗、隐藏/查看/复制卡密、退款资格与截止时间、申请及处理进度；后台支持上游退款跟踪和人工现金退回登记。
+- 商品页显示已配置的规格批发阶梯，购物车按数量匹配价格；正确区分上游无限库存、有限库存与售罄。
+- 验证码和订单通知采用统一的店铺品牌邮件样式，支持同源店铺 Logo、商品明细、订单按钮及纯文本内容。
 - `classic`、`vault`、`atelier` 三套前台模板，简体中文、繁体中文与英语。
 
-供应商支持范围以自己账号可见的目录和报价为准。安装程序不会自动创建商品、接通支付、发送邮件或生成教程文章，配置步骤见 [MISE-INTEGRATION.md](MISE-INTEGRATION.md)。
+供应商支持范围以自己账号可见的目录、报价和项目为准。接码服务默认关闭，需要自己的供应商 API 凭据与额度；它与本站手机号验证是两项功能，后者目前仅预留配置入口，尚未接通短信发送服务。安装程序不会自动创建商品、接通支付、发送邮件或生成教程文章，配置步骤见 [MISE-INTEGRATION.md](MISE-INTEGRATION.md)。
 
 ## 新服务器安装
 
@@ -39,7 +44,7 @@ Windows 需要 PowerShell 5.1+ 和 OpenSSH 客户端。在源码目录执行，�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-remote.ps1 -HostName 'vps.example.com' -User 'root' -SshPort 22
 ```
 
-脚本默认部署 `v1.6.1+mise.5`，从本仓库该版本的 Release 下载安装器及校验清单，校验通过后在 VPS 上运行交互安装。服务器需先有 `bash`、`curl` 和 GNU coreutils；缺少时会提示。SSH 密码由 OpenSSH 在终端读取，脚本不保存密码、不复制私钥。
+脚本默认部署 `v1.6.1+mise.14`，从本仓库该版本的 Release 下载安装器及校验清单，校验通过后在 VPS 上运行交互安装。服务器需先有 `bash`、`curl` 和 GNU coreutils；缺少时会提示。SSH 密码由 OpenSSH 在终端读取，脚本不保存密码、不复制私钥。
 
 先查看计划而不连接网络：
 
@@ -55,8 +60,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-remote.
 
 ```bash
 set -eu
-release_tag='v1.6.1+mise.5'
-release_version='1.6.1+mise.5'
+release_tag='v1.6.1+mise.14'
+release_version='1.6.1+mise.14'
 release_url="https://github.com/unit-circle/dujiao-next-mise/releases/download/$release_tag"
 install_dir="$(mktemp -d)"
 cd "$install_dir"
@@ -88,10 +93,12 @@ sudo bash ./dujiao-next-manager.sh install --release-tag "$release_tag"
 
 1. 在后台填写店名、币种、联系方式、页脚和公告，替换示例内容。
 2. 配置自己的支付渠道和回调地址；钱包、手续费、退款仍按本站配置处理。
-3. 配置自己的 SMTP 并验证送达，再开启需要邮件验证码的功能。
+3. 配置自己的 SMTP、站点 HTTPS 地址和店铺 Logo，验证邮件送达，再开启需要邮件验证码的功能。
 4. 添加自己的 `misebako` 连接，导入商品，核对规格映射、成本和售价。
 5. 按 [接入文档](MISE-INTEGRATION.md#商品与规格配置) 配置升级商品、Codex 基础规格和直接交付教程。
-6. 先在隔离环境验证核查、报价、支付回调和交付。真实采购会消耗自己的余额，模拟回归不等于真实交付成功。
+6. 如需接码业务，在“对接管理 → 接码业务”配置自己的接口、成本与套餐；接码次数、交付方式由专用商品设置管理，详见 [接码业务](MISE-INTEGRATION.md#接码业务)。
+7. 核对 [钱包提现与订单售后规则](MISE-INTEGRATION.md#钱包提现与订单售后)，设置自己的收款方式与客服联系方式，再决定是否开放提现。
+8. 先在隔离环境验证核查、报价、支付回调、交付和退款。真实采购或取号可能消耗自己的额度，模拟回归不等于真实交付成功。
 
 ## 从源码构建
 
@@ -109,12 +116,14 @@ bash scripts/mise-build.sh
 
 Release 包含 Linux 程序、完整源码和许可证、安装器及同版本校验清单，例如：
 
-- `dujiao-next_v1.6.1+mise.5_Linux_x86_64.tar.gz`
-- `dujiao-next_v1.6.1+mise.5_source.tar.gz`
+- `dujiao-next_v1.6.1+mise.14_Linux_x86_64.tar.gz`
+- `dujiao-next_v1.6.1+mise.14_source.tar.gz`
 - `dujiao-next-manager.sh`
-- `dujiao-next_1.6.1+mise.5_checksums.txt`
+- `dujiao-next_1.6.1+mise.14_checksums.txt`
 
 本分支使用 `BuildType=source`，保留禁止用官方二进制覆盖此分支的一键更新保护。以后升级应使用本分支经过验证的完整构建，先备份并在副本中验证数据库迁移。
+
+从 `mise.5` 升级会增加团队、会话、钱包资金核对、接码和售后相关表及索引；程序不通过初始化脚本重置现有商品售价、库存或批发配置。保留原应用加密密钥，升级后检查数据与后台新权限，并在浏览器按 `Ctrl+F5` 加载新界面。正式接收新订单后，回退程序不能直接还原旧数据库；完整检查清单见 [备份与以后升级](MISE-INTEGRATION.md#备份与以后升级)。
 
 ## 本地验证
 

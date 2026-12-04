@@ -37,6 +37,13 @@ type Order struct {
 	CreatedAt                   time.Time       `gorm:"index" json:"created_at"`
 	UpdatedAt                   time.Time       `gorm:"index" json:"updated_at"`
 	DeletedAt                   *time.Time      `gorm:"index" json:"-"`
+	SupplierRefundState         string          `gorm:"type:varchar(20);not null;default:''" json:"supplier_refund_state,omitempty"`
+	SupplierRefundOrderStatus   string          `gorm:"type:varchar(20);not null;default:''" json:"-"`
+	SupplierRefundUntil         *time.Time      `json:"supplier_refund_until,omitempty"`
+	SupplierRefundClosedAt      *time.Time      `json:"supplier_refund_closed_at,omitempty"`
+	SupplierRefundCheckedAt     *time.Time      `json:"-"`
+	SupplierRefundAttemptedAt   *time.Time      `json:"-"`
+	SupplierRefundRequestKey    string          `gorm:"type:varchar(200);not null;default:''" json:"-"`
 
 	Connection             *siteconnectiondomain.Connection `gorm:"foreignKey:ConnectionID" json:"connection,omitempty"`
 	LocalOrder             *LocalOrder                      `gorm:"-" json:"local_order,omitempty"`

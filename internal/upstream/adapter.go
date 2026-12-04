@@ -151,7 +151,10 @@ type UpstreamOrderDetail struct {
 	Currency       string               `json:"currency"`
 	Fulfillment    *UpstreamFulfillment `json:"fulfillment,omitempty"`
 	// RefundRecords 上游退款记录（协议兼容字段）
-	RefundRecords []jsonmap.JSON `json:"refund_records,omitempty"`
+	RefundRecords  []jsonmap.JSON `json:"refund_records,omitempty"`
+	RefundState    string         `json:"refund_state,omitempty"`
+	RefundUntil    *time.Time     `json:"refund_until,omitempty"`
+	RefundClosedAt *time.Time     `json:"refund_closed_at,omitempty"`
 }
 
 // Adapter 上游站点适配器接口

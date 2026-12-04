@@ -23,6 +23,14 @@ type EmailSender interface {
 	SendCustomEmail(toEmail, subject, body string) error
 }
 
+// OrderEmailItem contains buyer-visible facts from the order's saved snapshot.
+type OrderEmailItem struct {
+	Name     string
+	SKU      string
+	Quantity int
+	Amount   money.Amount
+}
+
 // OrderStatusEmailInput carries the order facts required to render an email.
 type OrderStatusEmailInput struct {
 	OrderNo           string
@@ -39,6 +47,8 @@ type OrderStatusEmailInput struct {
 	AttachmentName    string
 	AttachmentContent string
 	MailBrand         mailbrand.Brand
+	Items             []OrderEmailItem
+	DetailKind        string // Empty/order: normal order; recharge: wallet recharge. Unknown kinds have no CTA.
 }
 
 type DispatchQueue interface {

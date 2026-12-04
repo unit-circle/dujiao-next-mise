@@ -1,20 +1,46 @@
 <template>
-  <div class="space-y-6">
-    <div class="rounded-2xl border bg-card p-7 shadow-sm">
-      <PanelHeading
-        :title="t('personalCenter.security.title')"
-        :description="requiresOldEmailCode ? t('personalCenter.security.subtitle') : t('personalCenter.security.subtitleBindOnly')"
-        :icon="ShieldCheck"
-      >
-        <template #actions>
-          <Badge variant="accent" size="sm">{{ t('personalCenter.tabs.security') }}</Badge>
-        </template>
-      </PanelHeading>
+  <div class="security-settings">
+    <ProfilePanel />
+    <div class="security-divider">{{ t('accountConsole.loginSecurity') }}</div>
+    <Alert v-if="securityAlert" :variant="pageAlertVariant(securityAlert.level)" :class="pageAlertToneClass(securityAlert.level)" aria-live="polite">
+      <AlertDescription>{{ securityAlert.message }}</AlertDescription>
+    </Alert>
+    <PasskeySection />
+    <PasswordChangeForm
+      v-if="canManagePassword"
+      :requires-old-password="requiresOldPassword"
+      v-model:old-password="passwordForm.oldPassword"
+      v-model:new-password="passwordForm.newPassword"
+      v-model:confirm-password="passwordForm.confirmPassword"
+      :changing-password="userProfileStore.changingPassword"
+      @submit="handleChangePassword"
+    />
 
-      <Alert v-if="securityAlert" class="mb-5" :variant="pageAlertVariant(securityAlert.level)" :class="pageAlertToneClass(securityAlert.level)">
-        <AlertDescription>{{ securityAlert.message }}</AlertDescription>
-      </Alert>
-
+    <TwoFactorSection v-if="canManagePassword" />
+    <ActiveSessions />
+    <div class="security-divider">{{ t('accountConsole.additionalSecurity') }}</div>
+    <SecuritySectionCard section="email" :title="t('personalCenter.security.emailTitle')" :description="currentEmailDisplay" :icon="Mail"
+      :status="userProfileStore.loadingProfile ? t('common.loading') : t(userProfileStore.profile?.email_verified_at ? 'personalCenter.overview.emailVerified' : 'personalCenter.overview.emailUnverified')"
+      :tone="userProfileStore.profile?.email_verified_at ? 'success' : 'neutral'">
+      <EmailChangeForm
+        :current-email-display="currentEmailDisplay"
+        :requires-old-email-code="requiresOldEmailCode"
+        v-model:new-email="securityForm.newEmail"
+        v-model:old-code="securityForm.oldCode"
+        v-model:new-code="securityForm.newCode"
+        :sending-code="userProfileStore.sendingCode"
+        :old-code-cooldown="oldCodeCooldown"
+        :new-code-cooldown="newCodeCooldown"
+        :changing-email="userProfileStore.changingEmail"
+        :old-code-error="emailCodeErrors.old"
+        :new-code-error="emailCodeErrors.new"
+        @submit="handleChangeEmail"
+        @send-old-code="handleSendOldCode"
+        @send-new-code="handleSendNewCode"
+      />
+    </SecuritySectionCard>
+    <SecuritySectionCard section="connected" :title="t('personalCenter.security.connectedAccounts')" :icon="Link2">
+      <div class="security-connected-grid">
       <TelegramBindingSection
         :telegram-enabled="telegramEnabled"
         :telegram-bound="telegramBound"
@@ -61,52 +87,9 @@
         @unbind="handleUnbindGoogle"
       />
 
-      <EmailChangeForm
-        :current-email-display="currentEmailDisplay"
-        :requires-old-email-code="requiresOldEmailCode"
-        v-model:new-email="securityForm.newEmail"
-        v-model:old-code="securityForm.oldCode"
-        v-model:new-code="securityForm.newCode"
-        :sending-code="userProfileStore.sendingCode"
-        :old-code-cooldown="oldCodeCooldown"
-        :new-code-cooldown="newCodeCooldown"
-        :changing-email="userProfileStore.changingEmail"
-        :error-message="securityAlert?.level === 'error' ? securityAlert.message : ''"
-        @submit="handleChangeEmail"
-        @send-old-code="handleSendOldCode"
-        @send-new-code="handleSendNewCode"
-      />
-    </div>
-
-    <section class="rounded-2xl border bg-card p-7 shadow-sm">
-      <PanelHeading
-        :title="t('personalCenter.security.sessionsTitle')"
-        :description="t('personalCenter.security.sessionsDescription')"
-        :icon="Monitor"
-      />
-      <Button type="button" variant="outline" :disabled="revokingOtherSessions" @click="handleRevokeOtherSessions">
-        {{ revokingOtherSessions ? t('common.loading') : t('personalCenter.security.revokeOtherDevices') }}
-      </Button>
-    </section>
-
-    <PasskeySection />
-
-    <LoginHistorySection
-      :loading="userProfileStore.loadingLoginLogs"
-      :logs="userProfileStore.recentLoginLogs"
-    />
-
-    <PasswordChangeForm
-      v-if="canManagePassword"
-      :requires-old-password="requiresOldPassword"
-      v-model:old-password="passwordForm.oldPassword"
-      v-model:new-password="passwordForm.newPassword"
-      v-model:confirm-password="passwordForm.confirmPassword"
-      :changing-password="userProfileStore.changingPassword"
-      @submit="handleChangePassword"
-    />
-
-    <TwoFactorSection v-if="canManagePassword" />
+      </div>
+    </SecuritySectionCard>
+    <LoginHistorySection :loading="userProfileStore.loadingLoginLogs" :logs="userProfileStore.recentLoginLogs" />
   </div>
 </template>
 
@@ -114,13 +97,10 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { Monitor, ShieldCheck } from 'lucide-vue-next'
+import { Mail, Link2 } from 'lucide-vue-next'
 import { pageAlertVariant, pageAlertToneClass, type PageAlert } from '../../utils/alerts'
-import PanelHeading from '../../components/shared/PanelHeading.vue'
+import SecuritySectionCard from '../../components/security/SecuritySectionCard.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { useConfirmDialog } from '../../composables/useConfirmDialog'
 import { userProfileAPI } from '../../api/user'
 import type { TelegramAuthPayload } from '../../api'
 import { useAppStore } from '../../stores/app'
@@ -144,6 +124,8 @@ import LoginHistorySection from '../../components/security/LoginHistorySection.v
 import PasswordChangeForm from '../../components/security/PasswordChangeForm.vue'
 import TwoFactorSection from '../../components/security/TwoFactorSection.vue'
 import PasskeySection from '../../components/security/PasskeySection.vue'
+import ActiveSessions from '../../components/security/ActiveSessions.vue'
+import ProfilePanel from './ProfilePanel.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -166,27 +148,7 @@ const passwordForm = reactive({
 })
 
 const securityAlert = ref<PageAlert | null>(null)
-const revokingOtherSessions = ref(false)
-const { confirm } = useConfirmDialog()
-
-async function handleRevokeOtherSessions() {
-  if (revokingOtherSessions.value) return
-  revokingOtherSessions.value = true
-  try {
-    if (!await confirm({
-      title: t('personalCenter.security.revokeOtherDevices'),
-      message: t('personalCenter.security.revokeOtherDevicesConfirm'),
-      confirmText: t('personalCenter.security.revokeOtherDevices'),
-    })) return
-
-    if (!await userAuthStore.revokeOtherSessions()) return
-    securityAlert.value = { level: 'success', message: t('personalCenter.security.revokeOtherDevicesSuccess') }
-  } catch {
-    securityAlert.value = { level: 'error', message: t('personalCenter.security.revokeOtherDevicesError') }
-  } finally {
-    revokingOtherSessions.value = false
-  }
-}
+const emailCodeErrors = reactive({ old: '', new: '' })
 const oldCodeCooldown = ref(0)
 const newCodeCooldown = ref(0)
 const telegramSectionRef = ref<InstanceType<typeof TelegramBindingSection> | null>(null)
@@ -277,6 +239,7 @@ const startCooldown = (kind: 'old' | 'new') => {
 
 const handleSendOldCode = async () => {
   securityAlert.value = null
+  emailCodeErrors.old = ''
   if (!requiresOldEmailCode.value) {
     securityAlert.value = {
       level: 'warning',
@@ -286,6 +249,7 @@ const handleSendOldCode = async () => {
   }
   const ok = await userProfileStore.sendChangeEmailCode({ kind: 'old' })
   if (!ok) {
+    emailCodeErrors.old = userProfileStore.securityError || t('personalCenter.security.sendCodeFailed')
     securityAlert.value = {
       level: 'error',
       message: userProfileStore.securityError || t('personalCenter.security.sendCodeFailed'),
@@ -301,6 +265,7 @@ const handleSendOldCode = async () => {
 
 const handleSendNewCode = async () => {
   securityAlert.value = null
+  emailCodeErrors.new = ''
   const newEmail = securityForm.newEmail.trim()
   if (!newEmail) {
     securityAlert.value = {
@@ -311,6 +276,7 @@ const handleSendNewCode = async () => {
   }
   const ok = await userProfileStore.sendChangeEmailCode({ kind: 'new', new_email: newEmail })
   if (!ok) {
+    emailCodeErrors.new = userProfileStore.securityError || t('personalCenter.security.sendCodeFailed')
     securityAlert.value = {
       level: 'error',
       message: userProfileStore.securityError || t('personalCenter.security.sendCodeFailed'),
@@ -326,6 +292,8 @@ const handleSendNewCode = async () => {
 
 const handleChangeEmail = async () => {
   securityAlert.value = null
+  emailCodeErrors.old = ''
+  emailCodeErrors.new = ''
   const requiresOldCode = requiresOldEmailCode.value
   const oldCode = securityForm.oldCode.trim()
   const payload = {
@@ -690,3 +658,8 @@ watch([showTelegramWidget, telegramBotUsername], () => {
   renderTelegramWidget()
 })
 </script>
+
+<style scoped>
+.security-settings{display:grid;gap:20px}.security-divider{display:flex;align-items:center;gap:14px;margin:9px 0;font-size:12px;font-weight:650;color:var(--ui-text-muted)}.security-divider:after{content:'';height:1px;background:var(--ui-border);flex:1}.security-connected-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.security-connected-grid :deep(>div){margin-bottom:0;border-radius:6px}.security-settings :deep([data-security-section="password"] form>.grid),.security-settings :deep([data-security-section="email"] form>.grid){grid-template-columns:minmax(0,1fr)}
+@media(max-width:760px){.security-connected-grid{grid-template-columns:minmax(0,1fr)}}
+</style>

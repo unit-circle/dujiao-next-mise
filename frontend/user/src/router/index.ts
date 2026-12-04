@@ -123,6 +123,7 @@ const router = createRouter({
         return { top: 0 }
     },
     routes: [
+        { path: '/sms', name: 'sms-receive', component: () => import('../views/SmsReceive.vue'), meta: { requiresUserAuth: true } },
         {
             path: '/',
             name: 'home',
@@ -178,7 +179,7 @@ const router = createRouter({
             path: '/me',
             name: 'personal-center',
             component: templateView('PersonalCenter', () => import('../views/PersonalCenter.vue')),
-            props: { section: 'orders' },
+            props: { section: 'overview' },
             meta: { requiresUserAuth: true }
         },
         {
@@ -186,6 +187,20 @@ const router = createRouter({
             name: 'personal-center-overview',
             component: templateView('PersonalCenter', () => import('../views/PersonalCenter.vue')),
             props: { section: 'overview' },
+            meta: { requiresUserAuth: true }
+        },
+        {
+            path: '/me/team',
+            name: 'personal-center-team',
+            component: templateView('PersonalCenter', () => import('../views/PersonalCenter.vue')),
+            props: { section: 'team' },
+            meta: { requiresUserAuth: true }
+        },
+        {
+            path: '/me/withdrawals',
+            name: 'personal-center-withdrawals',
+            component: templateView('PersonalCenter', () => import('../views/PersonalCenter.vue')),
+            props: { section: 'withdrawals' },
             meta: { requiresUserAuth: true }
         },
         {

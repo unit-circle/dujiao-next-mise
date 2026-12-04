@@ -30,6 +30,7 @@ import (
 	googleauthapp "github.com/dujiao-next/internal/modules/identity/googleauth/application"
 	"github.com/dujiao-next/internal/modules/identity/jwttoken"
 	"github.com/dujiao-next/internal/modules/identity/userauth/challenge"
+	sessioncontract "github.com/dujiao-next/internal/modules/identity/userauth/session/contract"
 	"github.com/dujiao-next/internal/shared/mailbrand"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -53,6 +54,7 @@ type Service struct {
 	memberLevelSvc        MemberLevelAssigner
 	authUnitOfWork        AuthUnitOfWork
 	inviteCodes           InviteCodeChecker
+	sessionStore          sessioncontract.Store
 }
 
 type MemberLevelAssigner interface {
@@ -116,6 +118,8 @@ type UserJWTClaims struct {
 	Typ             string           `json:"typ,omitempty"`
 	AuthenticatedAt *jwt.NumericDate `json:"auth_time,omitempty"`
 	VerifiedMFA     bool             `json:"verified_mfa,omitempty"`
+	SessionID       string           `json:"sid,omitempty"`
+	AuthMethod      string           `json:"auth_method,omitempty"`
 	// ResellerID 签发时所在的分销站点（主站为 0）。令牌只在同一站点有效，
 	// 防止分销商在自己的域名上截获的令牌被拿到主站或其他分销站使用。
 	ResellerID uint `json:"rid,omitempty"`
@@ -131,8 +135,21 @@ func (s *Service) BindUserTokenTenant(tokenString string, resellerID uint) (stri
 	if err != nil {
 		return "", err
 	}
+	if claims.ResellerID != 0 {
+		return "", usercontract.ErrAuthStateChanged
+	}
+	old := sessionRow(claims, tokenString, "", "", time.Now())
 	claims.ResellerID = resellerID
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.cfg.UserJWT.SecretKey))
+	bound, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.cfg.UserJWT.SecretKey))
+	if err != nil {
+		return "", err
+	}
+	if s.sessionStore != nil {
+		if err = s.sessionStore.BindTenant(context.Background(), old, sessionRow(claims, bound, "", "", time.Now())); err != nil {
+			return "", err
+		}
+	}
+	return bound, nil
 }
 
 // UserChallengeClaims 用户 2FA 挑战 token claims
@@ -177,10 +194,10 @@ const (
 
 // GenerateUserJWT 生成用户 JWT Token
 func (s *Service) GenerateUserJWT(user *userdomain.User, expireHours int) (string, time.Time, error) {
-	return s.generateUserJWT(user, expireHours, false)
+	return s.generateUserJWT(user, expireHours, false, "password")
 }
 
-func (s *Service) generateUserJWT(user *userdomain.User, expireHours int, verifiedMFA bool) (string, time.Time, error) {
+func (s *Service) generateUserJWT(user *userdomain.User, expireHours int, verifiedMFA bool, method string) (string, time.Time, error) {
 	resolvedHours := expireHours
 	if resolvedHours <= 0 {
 		resolvedHours = resolveUserJWTExpireHours(s.cfg.UserJWT)
@@ -194,6 +211,7 @@ func (s *Service) generateUserJWT(user *userdomain.User, expireHours int, verifi
 		Typ:             jwttoken.TypeAccess,
 		AuthenticatedAt: jwt.NewNumericDate(now),
 		VerifiedMFA:     verifiedMFA,
+		AuthMethod:      method,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -201,11 +219,22 @@ func (s *Service) generateUserJWT(user *userdomain.User, expireHours int, verifi
 			ID:        uuid.NewString(),
 		},
 	}
+	if verifiedMFA {
+		claims.AuthMethod += "+totp"
+	}
+	if s.sessionStore != nil {
+		claims.SessionID = uuid.NewString()
+	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenString, err := token.SignedString([]byte(s.cfg.UserJWT.SecretKey))
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	if s.sessionStore != nil {
+		if err = s.sessionStore.Create(context.Background(), sessionRow(&claims, tokenString, "", "", now)); err != nil {
+			return "", time.Time{}, err
+		}
 	}
 	return tokenString, expiresAt, nil
 }
@@ -507,6 +536,10 @@ func (s *Service) ParseUserChallengeToken(tokenString string) (*UserChallengeCla
 
 // CompleteLoginAfter2FA 用户 2FA 验证通过后完成登录：发正式 JWT、更新 last_login
 func (s *Service) CompleteLoginAfter2FA(userID uint, rememberMe bool) (*UserLoginResult, error) {
+	return s.CompleteLoginAfter2FAForSource(userID, rememberMe, constants.LoginLogSourceWeb)
+}
+
+func (s *Service) CompleteLoginAfter2FAForSource(userID uint, rememberMe bool, source string) (*UserLoginResult, error) {
 	user, err := s.userRepo.GetByID(userID)
 	if err != nil {
 		return nil, err
@@ -514,7 +547,7 @@ func (s *Service) CompleteLoginAfter2FA(userID uint, rememberMe bool) (*UserLogi
 	if user == nil {
 		return nil, ErrNotFound
 	}
-	return s.completeVerifiedLogin(user, rememberMe, true)
+	return s.completeVerifiedLogin(user, rememberMe, true, sessionAuthMethod(source))
 }
 
 // CompletePasskeyLogin checks the account version used to validate the key.
@@ -537,15 +570,15 @@ func (s *Service) CompletePasskeyLogin(userID uint, version uint64, rememberMe, 
 	if user.TOTPEnabledAt == nil && verifiedMFA {
 		return nil, usercontract.ErrAuthStateChanged
 	}
-	return s.completeVerifiedLogin(user, rememberMe, verifiedMFA)
+	return s.completeVerifiedLogin(user, rememberMe, verifiedMFA, "passkey")
 }
 
-func (s *Service) completeVerifiedLogin(user *userdomain.User, rememberMe, verifiedMFA bool) (*UserLoginResult, error) {
+func (s *Service) completeVerifiedLogin(user *userdomain.User, rememberMe, verifiedMFA bool, method string) (*UserLoginResult, error) {
 	expireHours := resolveUserJWTExpireHours(s.cfg.UserJWT)
 	if rememberMe {
 		expireHours = resolveRememberMeExpireHours(s.cfg.UserJWT)
 	}
-	token, expiresAt, err := s.generateUserJWT(user, expireHours, verifiedMFA)
+	token, expiresAt, err := s.generateUserJWT(user, expireHours, verifiedMFA, method)
 	if err != nil {
 		return nil, err
 	}

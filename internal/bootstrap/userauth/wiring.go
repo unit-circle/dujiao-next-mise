@@ -9,6 +9,7 @@ import (
 	passkeyapp "github.com/dujiao-next/internal/modules/identity/userauth/passkey/application"
 	passkeystore "github.com/dujiao-next/internal/modules/identity/userauth/passkey/infrastructure/gormstore"
 	passkeyhttp "github.com/dujiao-next/internal/modules/identity/userauth/passkey/transport/http"
+	sessionhttp "github.com/dujiao-next/internal/modules/identity/userauth/session/transport/http"
 	userauthtransport "github.com/dujiao-next/internal/modules/identity/userauth/transport/http"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 )
@@ -25,6 +26,7 @@ type Handlers struct {
 	Telegram     *userauthtransport.UserTelegramHandler
 	Google       *userauthtransport.UserGoogleHandler
 	Invite       *userauthtransport.UserInviteHandler
+	Sessions     *sessionhttp.UserSessionsHandler
 }
 
 func NewPasskeys(c *container.Container, twoFA *userauthtransport.User2FAHandler) *passkeyhttp.Handler {
@@ -57,6 +59,7 @@ func New(c *container.Container) Handlers {
 	captcha := captchahttp.NewVerifier(c.CaptchaService)
 
 	return Handlers{
+		Sessions: sessionhttp.NewUserSessionsHandler(c.UserAuthService),
 		Profile: userauthtransport.NewUserProfileHandler(
 			userProfileTransportAdapter{service: c.UserAuthService},
 		),

@@ -38,9 +38,11 @@ func TestResolverUsesRequestTenantWithoutReadingMainBrand(t *testing.T) {
 	main := &mainBrandReaderStub{brand: settingsapp.SiteBrand{
 		SiteName: "Main Store",
 		SiteURL:  "https://main.example.test",
+		SiteLogo: "/uploads/main.png",
 	}}
 	resellers := &resellerSiteConfigReaderStub{config: &resellerdomain.SiteConfig{
 		SiteName:    "White Label Store",
+		Logo:        "/uploads/reseller.png",
 		SupportJSON: jsonmap.JSON{"email": "support@shop.example.test"},
 	}}
 	resolver := New(main, resellers)
@@ -57,8 +59,62 @@ func TestResolverUsesRequestTenantWithoutReadingMainBrand(t *testing.T) {
 	if got.SiteName != "White Label Store" || got.SiteURL != "https://shop.example.test" {
 		t.Fatalf("unexpected reseller brand: %+v", got)
 	}
+	if got.LogoURL != "https://shop.example.test/uploads/reseller.png" {
+		t.Fatalf("expected the request tenant's own logo, got %q", got.LogoURL)
+	}
 	if got.FromName != "White Label Store" || got.ReplyTo != "support@shop.example.test" {
 		t.Fatalf("unexpected reseller headers: %+v", got)
+	}
+}
+
+func TestResolverIncludesConfiguredMainLogo(t *testing.T) {
+	main := &mainBrandReaderStub{brand: settingsapp.SiteBrand{
+		SiteName: "Main Store", SiteURL: "https://main.example.test", SiteLogo: "/uploads/main.png",
+	}}
+	got, err := New(main, nil).ResolveEmailBrand(context.Background(), mailbrand.Scope{})
+	if err != nil || got.LogoURL != "https://main.example.test/uploads/main.png" {
+		t.Fatalf("main shop logo was not resolved: %+v %v", got, err)
+	}
+}
+
+func TestEmailLogoOnlyAllowsConfiguredSameOriginRaster(t *testing.T) {
+	for _, tc := range []struct{ name, site, logo, want string }{
+		{"relative PNG", "https://shop.example.test/shop/", "/uploads/logo.png", "https://shop.example.test/uploads/logo.png"},
+		{"absolute JPEG", "https://shop.example.test", "https://SHOP.example.test/logo.jpg", "https://SHOP.example.test/logo.jpg"},
+		{"HTTPS default port", "https://shop.example.test:443", "https://shop.example.test/logo.PNG", "https://shop.example.test/logo.PNG"},
+		{"empty", "https://shop.example.test", "", ""},
+		{"no site", "", "/uploads/logo.png", ""},
+		{"HTTP site", "http://shop.example.test", "/uploads/logo.png", ""},
+		{"HTTP image", "https://shop.example.test", "http://shop.example.test/logo.png", ""},
+		{"cross origin", "https://shop.example.test", "https://other.example.test/logo.png", ""},
+		{"lookalike hostname", "https://shop.example.test", "https://shop.example.test.evil.test/logo.png", ""},
+		{"different port", "https://shop.example.test", "https://shop.example.test:8443/logo.png", ""},
+		{"protocol relative", "https://shop.example.test", "//other.example.test/logo.png", ""},
+		{"same-host protocol relative", "https://shop.example.test", "//shop.example.test/logo.png", ""},
+		{"unrooted image", "https://shop.example.test", "uploads/logo.png", ""},
+		{"data image", "https://shop.example.test", "data:image/png;base64,AAAA", ""},
+		{"script", "https://shop.example.test", "javascript:alert(1)", ""},
+		{"local file", "https://shop.example.test", "file:///tmp/logo.png", ""},
+		{"credentials", "https://shop.example.test", "https://user:password@shop.example.test/logo.png", ""},
+		{"base credentials", "https://user:password@shop.example.test", "/logo.png", ""},
+		{"SVG", "https://shop.example.test", "/uploads/logo.svg", ""},
+		{"fragment", "https://shop.example.test", "/uploads/logo.png#fragment", ""},
+		{"attribute injection", "https://shop.example.test", "/logo.png\" onerror=\"alert(1)", ""},
+		{"encoded control", "https://shop.example.test", "/logo%0a.png", ""},
+		{"backslash", "https://shop.example.test", "/\\other.example.test/logo.png", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mailbrand.SafeLogoURL(tc.site, tc.logo); got != tc.want {
+				t.Fatalf("logo normalization = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	resellerID := uint(7)
+	main := &mainBrandReaderStub{brand: settingsapp.SiteBrand{SiteLogo: "/main.png"}}
+	resolver := New(main, &resellerSiteConfigReaderStub{config: &resellerdomain.SiteConfig{Logo: "https://main.example.test/main.png"}})
+	got, err := resolver.ResolveEmailBrand(context.Background(), mailbrand.Scope{ResellerID: &resellerID, Host: "reseller.example.test"})
+	if err != nil || got.LogoURL != "" || main.calls != 0 {
+		t.Fatalf("cross-tenant logo must be omitted without consulting the main shop: %+v %v", got, err)
 	}
 }
 

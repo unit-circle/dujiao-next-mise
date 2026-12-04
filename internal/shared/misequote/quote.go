@@ -11,6 +11,7 @@ import (
 
 // Binding contains only server-verified, non-secret purchase data.
 type Binding struct {
+	AccountTeamID uint   `json:"account_team_id,omitempty"`
 	Quote         Quote  `json:"quote"`
 	UserID        uint   `json:"user_id"`
 	ProductID     uint   `json:"product_id"`

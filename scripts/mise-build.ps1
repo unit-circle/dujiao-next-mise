@@ -7,7 +7,7 @@ param(
   [switch]$SkipTests,
   [switch]$UseInstalledDependencies,
   [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+\+mise\.[0-9]+$')]
-  [string]$ReleaseVersion = 'v1.6.1+mise.5'
+  [string]$ReleaseVersion = 'v1.6.1+mise.14'
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -52,7 +52,7 @@ function Assert-SafeEmbeddedAssetPath([string]$Target) {
   }
   return $resolvedTarget
 }
-$names = @('GOOS','GOARCH','CGO_ENABLED','GOTOOLCHAIN','GOCACHE','GOMODCACHE','VITE_FULLSTACK')
+$names = @('GOOS','GOARCH','GOAMD64','CGO_ENABLED','GOTOOLCHAIN','GOCACHE','GOMODCACHE','VITE_FULLSTACK')
 $old = @{}; foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 Push-Location $sourceRoot
 try {
@@ -89,11 +89,11 @@ try {
       Copy-Item -Path '.\dist\*' -Destination $target -Recurse -Force
     } finally { Pop-Location }
   }
-  $env:GOOS='linux';$env:GOARCH='amd64';$env:CGO_ENABLED='0'
+  $env:GOOS='linux';$env:GOARCH='amd64';$env:GOAMD64='v1';$env:CGO_ENABLED='0'
   $binary=Join-Path $release 'dujiao-next-linux-amd64'
   # Source flavor keeps the existing self-update guard active: an official
   # binary would erase the Mise integration. Version metadata still identifies the base.
-  & $go build -trimpath -tags release,fullstack -ldflags "-X github.com/dujiao-next/internal/version.Version=$ReleaseVersion -X github.com/dujiao-next/internal/version.BuildType=source" -o $binary ./cmd/server
+  & $go build -mod=readonly -trimpath -buildvcs=false -tags release,fullstack -ldflags "-X github.com/dujiao-next/internal/version.Version=$ReleaseVersion -X github.com/dujiao-next/internal/version.BuildType=source" -o $binary ./cmd/server
   if ($LASTEXITCODE) { throw 'Fullstack build failed.' }
   $hash=(Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
   [IO.File]::WriteAllText((Join-Path $release 'SHA256SUMS'),"$hash  dujiao-next-linux-amd64`n",[Text.UTF8Encoding]::new($false))

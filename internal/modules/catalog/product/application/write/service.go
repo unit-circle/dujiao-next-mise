@@ -86,16 +86,19 @@ func NewWriteService(options Options) *WriteService {
 
 // CreateProductInput 创建或完整更新商品的输入。
 type CreateProductInput struct {
-	CategoryID           uint
-	Slug                 string
-	SeoMetaJSON          map[string]interface{}
-	TitleJSON            map[string]interface{}
-	DescriptionJSON      map[string]interface{}
-	ContentJSON          map[string]interface{}
-	InstructionsJSON     map[string]interface{}
-	ManualFormSchemaJSON map[string]interface{}
-	PriceAmount          decimal.Decimal
-	CostPriceAmount      decimal.Decimal
+	// Only the dedicated SMS package writer may change entitlement metadata.
+	// This flag is never bound from an HTTP request.
+	AllowSMSEntitlementChange bool `json:"-"`
+	CategoryID                uint
+	Slug                      string
+	SeoMetaJSON               map[string]interface{}
+	TitleJSON                 map[string]interface{}
+	DescriptionJSON           map[string]interface{}
+	ContentJSON               map[string]interface{}
+	InstructionsJSON          map[string]interface{}
+	ManualFormSchemaJSON      map[string]interface{}
+	PriceAmount               decimal.Decimal
+	CostPriceAmount           decimal.Decimal
 	// WholesalePrices 为可选字段：nil 表示更新时保留，非 nil 表示整体覆盖。
 	WholesalePrices     *[]productdomain.WholesalePriceInput
 	Images              []string

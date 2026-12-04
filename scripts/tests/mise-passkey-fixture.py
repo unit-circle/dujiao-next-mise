@@ -10,6 +10,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -37,7 +38,9 @@ def main():
         probe.bind(('127.0.0.1', 15175))
     if args.output:
         args.output.mkdir(parents=True, exist_ok=True)
-    runtime = Path(tempfile.mkdtemp(prefix='mise-passkey-', dir=args.output)).resolve()
+    fixture_root = args.output.resolve() if args.output else Path(tempfile.gettempdir()).resolve()
+    runtime = fixture_root / ('passkey-local-' + secrets.token_hex(16))
+    runtime.mkdir(mode=0o700)
     database = runtime / 'fixture.sqlite'
     password, secret = secrets.token_urlsafe(32), secrets.token_hex(32)
     (runtime / 'config.yml').write_text(
@@ -74,6 +77,7 @@ def main():
                                (f'passkey{number}@example.test', bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()))
             qaenv = {**os.environ, 'MISE_QA_PASSWORD': password, 'MISE_QA_JWT_SECRET': secret,
                      'MISE_PREVIEW': 'http://localhost:15175', 'MISE_QA_OUTPUT': str(runtime / 'browser'),
+                     'MISE_QA_DATABASE': str(database), 'MISE_QA_PYTHON': sys.executable,
                      'MISE_PLAYWRIGHT': str(playwright), 'MISE_BROWSER': str(browser)}
             subprocess.run([node, str(source / 'scripts/tests/mise-passkey.cjs')], cwd=source, env=qaenv,
                            check=True, timeout=300)

@@ -2,6 +2,7 @@ import { productAPI } from '../api'
 import type { CartItem } from '../stores/cart'
 import { resolveCartPricingSnapshot } from './cartPricingSnapshot'
 import { normalizeSkuId } from './sku'
+import { normalizeStockTotal } from './publicStock'
 
 interface CartStoreLike {
   items: CartItem[]
@@ -12,14 +13,6 @@ const normalizeStockNumber = (value: unknown) => {
   const numberValue = Number(value)
   if (!Number.isFinite(numberValue)) return 0
   return Math.max(Math.floor(numberValue), 0)
-}
-
-const normalizeManualStockTotal = (value: unknown) => {
-  const numberValue = Number(value)
-  if (!Number.isFinite(numberValue)) return 0
-  const integerValue = Math.floor(numberValue)
-  if (integerValue === -1) return -1
-  return Math.max(integerValue, 0)
 }
 
 const normalizeSkuCode = (value: unknown) => String(value || '').trim().toUpperCase()
@@ -74,7 +67,7 @@ const shouldEnforceSkuStock = (product: any, sku: any) => {
   if (type === 'auto') return true
   if (type === 'upstream') return true
   if (type !== 'manual') return false
-  const total = normalizeManualStockTotal(sku?.manual_stock_total)
+  const total = normalizeStockTotal(sku?.manual_stock_total)
   if (total === -1) return false
   return true
 }
@@ -117,11 +110,11 @@ export const refreshCartStockSnapshots = async (cartStore: CartStoreLike) => {
     const matchedSku = resolveMatchedSku(item, activeSkus)
     if (!matchedSku) continue
 
-    const manualStockTotal = normalizeManualStockTotal(matchedSku?.manual_stock_total)
+    const manualStockTotal = normalizeStockTotal(matchedSku?.manual_stock_total)
     const manualStockLocked = normalizeStockNumber(matchedSku?.manual_stock_locked)
     const manualStockSold = normalizeStockNumber(matchedSku?.manual_stock_sold)
-    const autoStockAvailable = normalizeStockNumber(matchedSku?.auto_stock_available)
-    const upstreamStock = normalizeManualStockTotal(matchedSku?.upstream_stock)
+    const autoStockAvailable = normalizeStockTotal(matchedSku?.auto_stock_available)
+    const upstreamStock = normalizeStockTotal(matchedSku?.upstream_stock)
     const skuStockEnforced = shouldEnforceSkuStock(product, matchedSku)
     const stockRangeMin = normalizeStockNumber(matchedSku?.stock_range_min)
     const stockRangeMax = normalizeStockNumber(matchedSku?.stock_range_max)

@@ -193,6 +193,9 @@ func (s *Service) FinishRegistration(ctx context.Context, uid uint, token, id st
 	if err = s.store.Create(ctx, row, version, now, credentialLimit); err != nil {
 		return nil, err
 	}
+	if err = s.auth.CommitReplacementUserSession(ctx, token, newToken); err != nil {
+		return nil, err
+	}
 	item := itemFromRow(row)
 	return &Mutation{Item: &item, Token: newToken, ExpiresAt: expiry}, nil
 }
@@ -311,10 +314,16 @@ func (s *Service) Delete(ctx context.Context, uid uint, token, id string) (*Muta
 	if err = s.store.Delete(ctx, uid, version, id, now); err != nil {
 		return nil, err
 	}
+	if err = s.auth.CommitReplacementUserSession(ctx, token, newToken); err != nil {
+		return nil, err
+	}
 	return &Mutation{Token: newToken, ExpiresAt: expiry}, nil
 }
 
 func (s *Service) session(uid uint, token string, now time.Time) (*userdomain.User, *userauthapp.UserJWTClaims, bool, error) {
+	if err := s.auth.AuthorizeUserSession(context.Background(), token, "", ""); err != nil {
+		return nil, nil, false, ErrInvalid
+	}
 	claims, err := s.auth.ParseUserJWT(token)
 	if err != nil || claims.UserID != uid || claims.ResellerID != 0 || !jwttoken.IsAccessType(claims.Typ) {
 		return nil, nil, false, ErrInvalid

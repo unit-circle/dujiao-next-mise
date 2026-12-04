@@ -1,6 +1,7 @@
 package application
 
 import (
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	"time"
 
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
@@ -32,9 +33,13 @@ func ApplyWalletBalance(
 		return decimal.Zero, walletcontract.ErrAccountNotFound
 	}
 
+	payer, err := TrustedWalletPayer(tx, order)
+	if err != nil {
+		return decimal.Zero, err
+	}
 	amount, err := wallets.ApplyOrderBalance(tx.Wallets(), walletcontract.OrderBalanceInput{
 		OrderID:          order.ID,
-		UserID:           order.UserID,
+		UserID:           payer,
 		TotalAmount:      order.TotalAmount,
 		WalletPaidAmount: order.WalletPaidAmount,
 		Currency:         order.Currency,
@@ -83,12 +88,16 @@ func ReleaseWalletBalance(
 		return decimal.Zero, walletcontract.ErrAccountNotFound
 	}
 
+	payer, err := TrustedWalletPayer(tx, order)
+	if err != nil {
+		return decimal.Zero, err
+	}
 	claimed := false
 	amount, err := wallets.ReleaseOrderBalance(
 		tx.Wallets(),
 		walletcontract.OrderReleaseInput{
 			OrderID:          order.ID,
-			UserID:           order.UserID,
+			UserID:           payer,
 			WalletPaidAmount: order.WalletPaidAmount,
 			TotalAmount:      order.TotalAmount,
 			Currency:         order.Currency,
@@ -117,4 +126,39 @@ func ReleaseWalletBalance(
 		order.UpdatedAt = time.Now()
 	}
 	return amount.Decimal.Round(2), nil
+}
+
+// TeamOrders requires a transaction-bound adapter only for explicitly marked
+// team purchases. Legacy orders never depend on optional team tables.
+func TeamOrders(tx ordercontract.Transaction) (teamcontract.OrderStore, error) {
+	provider, ok := tx.(interface {
+		TeamOrders() teamcontract.OrderStore
+	})
+	if !ok || provider.TeamOrders() == nil {
+		return nil, teamcontract.ErrConflict
+	}
+	return provider.TeamOrders(), nil
+}
+
+// TrustedWalletPayer never trusts a payer supplied by HTTP or by the browser.
+// Missing snapshots fail closed for team orders, including refunds/cancellation.
+func TrustedWalletPayer(tx ordercontract.Transaction, order *orderdomain.Order) (uint, error) {
+	if order == nil {
+		return 0, ErrOrderNotFound
+	}
+	if order.AccountTeamID == 0 {
+		return order.UserID, nil
+	}
+	teams, err := TeamOrders(tx)
+	if err != nil {
+		return 0, err
+	}
+	payer, err := teams.PayerForOrder(order.ID)
+	if err != nil {
+		return 0, err
+	}
+	if payer == 0 {
+		return 0, teamcontract.ErrConflict
+	}
+	return payer, nil
 }

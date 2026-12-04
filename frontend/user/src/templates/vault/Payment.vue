@@ -169,7 +169,7 @@
             <div v-for="(item, idx) in orderItems" :key="idx" class="flex flex-wrap justify-between gap-3 border-b pb-3 last:border-b-0 last:pb-0">
               <div>
                 <div class="font-bold text-foreground">{{ getLocalizedText(item.title) }}</div>
-                <div class="mt-0.5 text-xs text-muted-foreground">{{ t('orderDetail.quantityLabel') }}：{{ item.quantity }} · {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type) }}</div>
+                <div class="mt-0.5 text-xs text-muted-foreground">{{ t('orderDetail.quantityLabel') }}：{{ item.quantity }} · {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type, item) }}</div>
                 <div v-if="orderItemSkuText(item)" class="mt-0.5 text-xs text-muted-foreground">{{ t('orderDetail.itemSkuLabel') }}：{{ orderItemSkuText(item) }}</div>
               </div>
               <div class="text-xs text-muted-foreground">{{ t('orderDetail.totalPriceLabel') }}：{{ formatMoney(item.total_price, order.currency) }}</div>

@@ -19,6 +19,7 @@ import ListPagination from '@/components/ListPagination.vue'
 import type { ListFetchOptions } from '@/composables/useListRefresh'
 import { confirmAction } from '@/utils/confirm'
 import ProductEditModal from './components/ProductEditModal.vue'
+import ProductStockStatus from './components/ProductStockStatus.vue'
 import { buildAdminCategoryPath, createAdminCategoryMap, createAdminCategoryChildCountMap, flattenAdminCategories, isAdminProductCategorySelectable } from '@/utils/category'
 import { formatWholesaleTierScopeLabel, wholesaleTierScopeValue } from '@/utils/wholesalePricing'
 
@@ -196,14 +197,6 @@ const formatManualStockSummary = (product: AdminProduct) => {
   return t('admin.products.stock.manualSummary', { remaining, locked, sold })
 }
 
-const formatAutoStockSummary = (product: AdminProduct) => {
-  const total = toSafeInt(product?.auto_stock_total)
-  const locked = toSafeInt(product?.auto_stock_locked)
-  const sold = toSafeInt(product?.auto_stock_sold)
-  const available = toSafeInt(product?.auto_stock_available)
-  return t('admin.products.stock.summary', { total, locked, sold, available })
-}
-
 const purchaseTypeBadgeClass = (product: AdminProduct) => {
   return product?.purchase_type === 'guest'
     ? 'border-sky-200 bg-sky-50 text-sky-700'
@@ -243,14 +236,6 @@ const manualStockBadgeClass = (product: AdminProduct) => {
     return 'border-zinc-200 bg-zinc-50 text-zinc-700'
   }
   if (total <= 0) {
-    return 'border-rose-200 bg-rose-50 text-rose-700'
-  }
-  return 'border-emerald-200 bg-emerald-50 text-emerald-700'
-}
-
-const autoStockBadgeClass = (product: AdminProduct) => {
-  const available = toSafeInt(product?.auto_stock_available)
-  if (available <= 0) {
     return 'border-rose-200 bg-rose-50 text-rose-700'
   }
   return 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -709,19 +694,13 @@ watch(
                       {{ affiliateBadgeText(product) }}
                     </span>
                     <span
-                      v-if="product.fulfillment_type === 'manual'"
+                      v-if="product.fulfillment_type === 'manual' && !product.is_mapped"
                       class="rounded-full border px-2 py-0.5 text-[11px]"
                       :class="manualStockBadgeClass(product)"
                     >
                       {{ formatManualStockSummary(product) }}
                     </span>
-                    <span
-                      v-if="product.fulfillment_type === 'auto'"
-                      class="rounded-full border px-2 py-0.5 text-[11px]"
-                      :class="autoStockBadgeClass(product)"
-                    >
-                      {{ formatAutoStockSummary(product) }}
-                    </span>
+                    <ProductStockStatus v-if="product.is_mapped || product.fulfillment_type === 'auto'" :product="product" />
                     <span
                       v-for="(tag, index) in (product.tags || []).slice(0, 3)"
                       :key="index"

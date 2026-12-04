@@ -23,6 +23,13 @@ func (s *PaymentService) enqueueOrderPaidAsync(order *orderdomain.Order, payment
 	if order == nil {
 		return
 	}
+	if s.PaidEntitlements != nil {
+		if err := s.PaidEntitlements.DeliverPaidOrder(order.ID); err != nil {
+			log.Warnw("payment_local_entitlement_pending", "order_id", order.ID)
+		} else if current, err := s.orderRepo.GetByID(order.ID); err == nil && current != nil {
+			order = current
+		}
+	}
 	if s.affiliateSvc != nil {
 		if err := s.affiliateSvc.HandleOrderPaid(order.ID); err != nil {
 			log.Warnw("affiliate_handle_order_paid_failed",

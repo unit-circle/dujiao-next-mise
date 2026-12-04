@@ -1,7 +1,7 @@
 import { computed, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Banknote, Home, ShoppingBag, Wallet, Gift, ShieldCheck, UserCircle, Megaphone, Key } from 'lucide-vue-next'
+import { Banknote, Home, ShoppingBag, Gift, UserCircle, Megaphone, Key, Users, ArrowDownToLine, Settings, CirclePlus } from 'lucide-vue-next'
 import { orderStatusLabel, orderStatusVariant } from '../utils/status'
 import type { PageAlert } from '../utils/alerts'
 import { useAppStore } from '../stores/app'
@@ -10,7 +10,7 @@ import type { PublicMemberLevel } from '../api'
 import { useLocalized } from './useProduct'
 import { formatSkuSpecValues } from '../utils/sku'
 
-export type PersonalSection = 'overview' | 'profile' | 'security' | 'orders' | 'wallet' | 'giftCard' | 'affiliate' | 'reseller' | 'api'
+export type PersonalSection = 'overview' | 'profile' | 'security' | 'orders' | 'wallet' | 'giftCard' | 'affiliate' | 'reseller' | 'api' | 'withdrawals' | 'team'
 
 export interface PersonalSectionItem {
   key: PersonalSection
@@ -28,14 +28,16 @@ export function usePersonalCenter(sectionGetter: () => PersonalSection) {
   const userProfileStore = useUserProfileStore()
 
   const sectionItems: PersonalSectionItem[] = [
-    { key: 'overview', label: 'personalCenter.tabs.overview', icon: Home },
+    { key: 'overview', label: 'accountConsole.overview', icon: Home },
     { key: 'orders', label: 'personalCenter.tabs.orders', icon: ShoppingBag },
-    { key: 'wallet', label: 'personalCenter.tabs.wallet', icon: Wallet },
+    { key: 'wallet', label: 'accountConsole.recharge', icon: CirclePlus },
+    { key: 'withdrawals', label: 'accountConsole.withdrawals', icon: ArrowDownToLine },
+    { key: 'team', label: 'accountConsole.team', icon: Users },
     { key: 'affiliate', label: 'personalCenter.tabs.affiliate', icon: Megaphone },
     { key: 'reseller', label: 'personalCenter.tabs.reseller', icon: Banknote },
     { key: 'giftCard', label: 'personalCenter.tabs.giftCard', icon: Gift },
-    { key: 'security', label: 'personalCenter.tabs.security', icon: ShieldCheck },
-    { key: 'api', label: 'personalCenter.tabs.api', icon: Key },
+    { key: 'security', label: 'accountConsole.settings', icon: Settings },
+    { key: 'api', label: 'accountConsole.apiKeys', icon: Key },
     { key: 'profile', label: 'personalCenter.tabs.profile', icon: UserCircle },
   ]
 
@@ -45,6 +47,8 @@ export function usePersonalCenter(sectionGetter: () => PersonalSection) {
     security: '/me/security',
     orders: '/me/orders',
     wallet: '/me/wallet',
+    withdrawals: '/me/withdrawals',
+    team: '/me/team',
     affiliate: '/me/affiliate',
     reseller: '/me/reseller',
     giftCard: '/me/gift-cards',

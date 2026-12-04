@@ -1,11 +1,17 @@
 package gormstore
 
 import (
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
+	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
+	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
+	smsstore "github.com/dujiao-next/internal/modules/smsreceive/infrastructure/gormstore"
 	"strings"
 
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	ordergormstore "github.com/dujiao-next/internal/modules/order/infrastructure/gormstore"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
+	guestcashcontract "github.com/dujiao-next/internal/modules/wallet/guestcash/contract"
+	guestcashstore "github.com/dujiao-next/internal/modules/wallet/guestcash/infrastructure/gormstore"
 
 	"gorm.io/gorm"
 )
@@ -42,6 +48,8 @@ func (tx transaction) PaymentChannels() paymentcontract.ChannelStore {
 	return NewChannelStore(tx.db)
 }
 
+func (tx transaction) GuestCash() guestcashcontract.Repository { return guestcashstore.New(tx.db) }
+
 func (s *Store) WithinTransaction(fn func(paymentcontract.Transaction) error) error {
 	if s == nil || s.db == nil || fn == nil {
 		return nil
@@ -50,3 +58,7 @@ func (s *Store) WithinTransaction(fn func(paymentcontract.Transaction) error) er
 		return fn(UseTransaction(tx, s.guestCredentialSecret))
 	})
 }
+
+func (tx transaction) TeamOrders() teamcontract.OrderStore { return teamstore.New(tx.db) }
+
+func (tx transaction) SMSCapacity() smscontract.SalesTransaction { return smsstore.New(tx.db) }

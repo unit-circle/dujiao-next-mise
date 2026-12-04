@@ -24,6 +24,31 @@ func setupAuthzServiceTest(t *testing.T) *Service {
 	return svc
 }
 
+func TestWithdrawalFinancePermissions(t *testing.T) {
+	svc := setupAuthzServiceTest(t)
+	if err := svc.BootstrapBuiltinRoles(); err != nil {
+		t.Fatal(err)
+	}
+	for index, role := range []string{"finance", "readonly_auditor", "operations", "system_admin"} {
+		id := uint(90 + index)
+		if err := svc.SetAdminRoles(id, []string{role}); err != nil {
+			t.Fatal(err)
+		}
+		for _, endpoint := range []struct{ path, method string }{
+			{"/api/v1/admin/wallet/withdrawals", "GET"},
+			{"/api/v1/admin/wallet/withdrawals/1/review", "POST"},
+			{"/api/v1/admin/wallet/withdrawal-receipts/1", "GET"},
+			{"/api/v1/admin/wallet/withdrawal-settings", "GET"},
+			{"/api/v1/admin/wallet/withdrawal-settings", "PUT"},
+		} {
+			allowed, err := svc.EnforceAdmin(id, endpoint.path, endpoint.method)
+			if err != nil || allowed != (role == "finance") {
+				t.Fatalf("role=%s endpoint=%s allowed=%t error=%v", role, endpoint.path, allowed, err)
+			}
+		}
+	}
+}
+
 func TestEnforceAdminWithRolePolicy(t *testing.T) {
 	svc := setupAuthzServiceTest(t)
 	if err := svc.GrantRolePolicy("ops", "/admin/products/:id", "GET"); err != nil {

@@ -3,6 +3,7 @@ package directquote
 import (
 	"context"
 	"errors"
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 var ErrDirectQuote = errors.New("direct quote unavailable or expired")
 
 type DirectQuoteService struct {
+	teams   teamcontract.PurchaseAccess
 	gateway ordercontract.DirectQuoteGateway
 	orders  ordercontract.DirectOrderCreator
 	secret  []byte
@@ -27,9 +29,10 @@ func NewDirectQuoteService(gateway ordercontract.DirectQuoteGateway, orders orde
 }
 
 type directClaims struct {
-	UserID    uint                       `json:"uid"`
-	Target    ordercontract.DirectTarget `json:"target"`
-	RequestID string                     `json:"rid"`
+	AccountTeamID uint                       `json:"account_team_id,omitempty"`
+	UserID        uint                       `json:"uid"`
+	Target        ordercontract.DirectTarget `json:"target"`
+	RequestID     string                     `json:"rid"`
 	jwt.RegisteredClaims
 }
 
@@ -40,6 +43,14 @@ func (s *DirectQuoteService) Describe(ctx context.Context, code, tier string) (o
 func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input ordercontract.DirectQuoteInput) (*ordercontract.DirectQuoteResult, error) {
 	if userID == 0 || !input.Consent || len(s.secret) < 32 {
 		return nil, ErrDirectQuote
+	}
+	if input.AccountTeamID > 0 {
+		if s.teams == nil {
+			return nil, ErrDirectQuote
+		}
+		if err := s.teams.CheckPurchaseAccess(ctx, input.AccountTeamID, userID); err != nil {
+			return nil, err
+		}
 	}
 	target, err := s.gateway.Resolve(ctx, input.SKUCode, input.UpgradeTier)
 	if err != nil {
@@ -89,7 +100,7 @@ func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input orde
 	// Tickets contain only IDs, pricing and validated credit counts, never
 	// credentials or other customer input.
 	target.Fields = nil
-	claims := directClaims{UserID: userID, Target: target, RequestID: id, RegisteredClaims: jwt.RegisteredClaims{Issuer: "dujiao-mise-direct", Audience: jwt.ClaimStrings{"direct-quote"}, ExpiresAt: jwt.NewNumericDate(expires), IssuedAt: jwt.NewNumericDate(time.Now())}}
+	claims := directClaims{AccountTeamID: input.AccountTeamID, UserID: userID, Target: target, RequestID: id, RegisteredClaims: jwt.RegisteredClaims{Issuer: "dujiao-mise-direct", Audience: jwt.ClaimStrings{"direct-quote"}, ExpiresAt: jwt.NewNumericDate(expires), IssuedAt: jwt.NewNumericDate(time.Now())}}
 	ticket, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
 	if err != nil {
 		return nil, err
@@ -254,5 +265,8 @@ func (s *DirectQuoteService) Order(ctx context.Context, userID uint, ticket, cli
 	if err != nil {
 		return nil, err
 	}
+	binding.AccountTeamID = claims.AccountTeamID
 	return s.orders.CreateMiseOrder(binding, clientIP)
 }
+
+func (s *DirectQuoteService) SetTeamAccess(teams teamcontract.PurchaseAccess) { s.teams = teams }

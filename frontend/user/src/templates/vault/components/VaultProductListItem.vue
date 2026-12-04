@@ -20,6 +20,7 @@
         <span v-if="categoryName" class="hidden max-w-[88px] flex-none truncate text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:inline">{{ categoryName }}</span>
         <span v-if="categoryName" class="hidden flex-none text-muted-foreground/40 sm:inline">·</span>
         <h3 class="truncate text-sm font-bold text-foreground">{{ title }}</h3>
+      <SmsCapacityLabel :product="product" />
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" :class="stockPill.tone">
@@ -27,8 +28,8 @@
           {{ stockPill.label }}
         </span>
         <span class="inline-flex items-center gap-1 rounded-full bg-[color:var(--teal-soft)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--teal-strong)]">
-          <component :is="product.fulfillment_type === 'auto' ? Zap : Pencil" class="h-3 w-3" />
-          {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+          <component :is="displayFulfillmentType(product) === 'auto' ? Zap : Pencil" class="h-3 w-3" />
+          {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
         </span>
         <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" :class="product.purchase_type === 'guest' ? 'bg-[color:var(--gold-soft)] text-[color:var(--gold-strong)]' : 'bg-[color:var(--teal-soft)] text-[color:var(--teal-strong)]'">
           <component :is="product.purchase_type === 'guest' ? UserPlus : Lock" class="h-3 w-3" />
@@ -59,7 +60,7 @@
         type="button"
         class="grid h-9 w-9 flex-none place-items-center rounded-full bg-primary text-white transition hover:bg-primary/90"
         :aria-label="t('products.quickBuyAria')"
-        @click.prevent.stop="$emit('quickBuy', product)"
+        @click.prevent.stop="isSmsProduct(product) ? smsRouter.push(`/products/${encodeURIComponent(product.slug)}`) : $emit('quickBuy', product)"
       >
         <ShoppingCart class="h-4 w-4" />
       </button>
@@ -69,12 +70,19 @@
 </template>
 
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
+import { isSmsProduct, smsImageFallback } from '@/utils/smsCapacity'
+import SmsCapacityLabel from '@/components/SmsCapacityLabel.vue'
+
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 import { computed, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlarmClock, ChevronRight, Lock, Package, Pencil, ShoppingCart, UserPlus, XCircle, Zap } from 'lucide-vue-next'
 import { getFirstImageUrl, getImageUrl } from '../../../utils/image'
 import { useLocalized, useProductLabels } from '../../../composables/useProduct'
 
+const smsRouter = useRouter()
 const props = withDefaults(defineProps<{ product: any; index?: number }>(), { index: 0 })
 
 defineEmits<{ quickBuy: [product: any] }>()
@@ -104,7 +112,7 @@ const exclusivePrice = computed(() => getCardExclusivePrice(props.product))
 const imageErrored = ref(false)
 const coverImage = computed(() => {
   if (imageErrored.value) return ''
-  const primary = getFirstImageUrl(props.product?.images)
+  const primary = getFirstImageUrl(props.product?.images) || smsImageFallback(props.product)
   if (primary) return primary
   const icon = props.product?.category?.icon
   return icon ? getImageUrl(icon) : ''

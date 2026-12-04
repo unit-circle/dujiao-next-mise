@@ -28,6 +28,8 @@
 
     <template v-else>
       <MiseDeliveryStatus :order-no="order.order_no" />
+        <SmsOrderAccess :order="order" />
+        <OrderAfterSaleAccess :order="order" />
       <div class="mb-[18px] flex flex-wrap items-start justify-between gap-[18px] rounded-xl border bg-card p-[22px]">
         <div>
           <div class="text-[11px] uppercase tracking-[0.06em] text-muted-foreground">{{ t('orders.orderNo') }}</div>
@@ -58,6 +60,8 @@
 </template>
 
 <script setup lang="ts">
+import SmsOrderAccess from "@/components/SmsOrderAccess.vue"
+import OrderAfterSaleAccess from "@/components/OrderAfterSaleAccess.vue"
 import MiseDeliveryStatus from "@/components/MiseDeliveryStatus.vue"
 import { useI18n } from 'vue-i18n'
 import { AlertCircle } from 'lucide-vue-next'

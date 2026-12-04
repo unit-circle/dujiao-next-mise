@@ -574,7 +574,7 @@ func (s *Service) completeExternalLogin(user *userdomain.User, source string) (*
 		}, nil
 	}
 
-	token, expiresAt, err := s.GenerateUserJWT(user, 0)
+	token, expiresAt, err := s.generateUserJWT(user, 0, false, sessionAuthMethod(source))
 	if err != nil {
 		return nil, err
 	}

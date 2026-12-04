@@ -8,7 +8,7 @@ param(
     [string]$User = 'root',
     [ValidateRange(1, 65535)][int]$SshPort = 22,
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+\+mise\.[0-9]+\z')]
-    [string]$ReleaseVersion = 'v1.6.1+mise.5',
+    [string]$ReleaseVersion = 'v1.6.1+mise.14',
     [string]$IdentityFile,
     [switch]$DryRun
 )

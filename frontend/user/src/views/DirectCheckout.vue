@@ -7,6 +7,9 @@ import { productAPI } from '../api'
 import { directQuoteAPI, type QuoteField } from '../api/directQuote'
 import { useLocalized } from '../composables/useProduct'
 import { buildSkuDisplayText } from '../utils/sku'
+import { useAccountTeamStore } from '../stores/accountTeam'
+import { useUserAuthStore } from '../stores/userAuth'
+import TeamWorkspaceSelector from '../components/TeamWorkspaceSelector.vue'
 import { useAppStore } from '../stores/app'
 import { getImageUrl } from '../utils/image'
 import SafeDescriptionLinks from '../components/SafeDescriptionLinks.vue'
@@ -18,6 +21,8 @@ import { submittedAccountEmail } from '../utils/submittedAccount'
 const route = useRoute()
 const router = useRouter()
 const app = useAppStore()
+const team = useAccountTeamStore()
+const auth = useUserAuthStore()
 const { t } = useI18n()
 const { getLocalizedText, formatPrice, siteCurrency } = useLocalized()
 const product = ref<any>(null)
@@ -205,6 +210,7 @@ async function requestQuote() {
     const response = await directQuoteAPI.create({
       ...(upgrade.value ? { upgrade_tier: upgradeTier.value! } : { sku_code: customCredits.value ? MISE_CODEX_CUSTOM_SKU : String(selectedSku.value.sku_code) }),
       inputs: { ...inputs }, consent: consent.value,
+      account_team_id: team.purchaseTeamID || undefined,
     })
     if (stamp !== generation) return
     ticket.value = response.data.data.ticket
@@ -239,6 +245,7 @@ async function confirmOrder() {
 watch([() => route.params.slug, () => querySku(route.query.sku)], () => {
   if (route.name === 'direct-checkout') void load()
 }, { immediate: true })
+watch([() => team.purchaseTeamID, () => auth.token], () => { if (!orderNo.value) reset() }, { flush: 'sync' })
 watch(orderNo, value => {
   if (targetAccountOrderNo.value && value !== targetAccountOrderNo.value) clearTargetAccount()
 })
@@ -253,6 +260,7 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
   <main class="mise-checkout">
     <RouterLink class="mise-back" :to="productLink"><ArrowLeft :size="18" />{{ t('mise.backToProduct') }}</RouterLink>
     <h1>{{ t('checkout.title') }}</h1>
+    <TeamWorkspaceSelector v-if="!orderNo" />
     <p class="mise-intro">{{ t('mise.quoteIntro') }}</p>
     <ol class="mise-steps" :aria-label="t('mise.direct')">
       <li v-for="(key, index) in ['stepInfo', 'stepPayment', 'stepComplete']" :key="key" :class="{ active: currentStep === index + 1, completed: currentStep > index + 1 }" :aria-current="currentStep === index + 1 ? 'step' : undefined"><span><Check v-if="currentStep > index + 1" :size="16" /><template v-else>{{ index + 1 }}</template></span>{{ t(`mise.${key}`) }}</li>

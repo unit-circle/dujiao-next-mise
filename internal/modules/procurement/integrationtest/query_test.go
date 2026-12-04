@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,11 +15,122 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
+	procurementgormstore "github.com/dujiao-next/internal/modules/procurement/infrastructure/gormstore"
 	siteconnectionapp "github.com/dujiao-next/internal/modules/siteconnection/application"
 	"github.com/dujiao-next/internal/shared/money"
 
 	"github.com/shopspring/decimal"
 )
+
+func TestSupplierRefundStoreClaimIsAtomicAndBindingScoped(t *testing.T) {
+	db := setupProcurementTestDB(t)
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	order := createProcTestOrder(t, db, "REFUND-CLAIM", constants.OrderStatusDelivered, constants.FulfillmentTypeUpstream)
+	proc := createTestProcurementOrder(t, db, 3, order.ID, order.OrderNo, "delivered")
+	proc.UpstreamOrderID = 9
+	proc.UpstreamOrderNo = "bound-uuid"
+	until := time.Now().Add(time.Hour)
+	proc.SupplierRefundUntil = &until
+	proc.SupplierRefundState = "NONE"
+	proc.SupplierRefundOrderStatus = "DELIVERED"
+	if err := db.Save(proc).Error; err != nil {
+		t.Fatal(err)
+	}
+	store := procurementgormstore.New(db)
+	for _, update := range []map[string]interface{}{
+		{"supplier_refund_until": time.Now().Add(-time.Second)},
+		{"supplier_refund_until": nil},
+		{"supplier_refund_state": "REQUESTED"},
+		{"supplier_refund_order_status": "REFUNDED"},
+		{"supplier_refund_closed_at": time.Now()},
+	} {
+		if err := db.Model(proc).Updates(update).Error; err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := store.ClaimSupplierRefund(proc, "must-not-submit", time.Now()); err != nil || claimed {
+			t.Fatalf("changed eligibility claimed=%v err=%v", claimed, err)
+		}
+		if err := db.Model(proc).Updates(map[string]interface{}{"supplier_refund_until": time.Now().Add(time.Hour), "supplier_refund_state": "NONE", "supplier_refund_order_status": "DELIVERED", "supplier_refund_closed_at": nil}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	wrong := *proc
+	wrong.ConnectionID = 4
+	if claimed, err := store.ClaimSupplierRefund(&wrong, "case-wrong", time.Now()); err != nil || claimed {
+		t.Fatalf("wrong binding claimed=%v err=%v", claimed, err)
+	}
+	var claims atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			claimed, err := store.ClaimSupplierRefund(proc, "case-1", time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			if claimed {
+				claims.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if claims.Load() != 1 {
+		t.Fatalf("claims=%d", claims.Load())
+	}
+	var saved procurementdomain.Order
+	if err := db.First(&saved, proc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.SupplierRefundRequestKey != "case-1" || saved.SupplierRefundAttemptedAt == nil || saved.Status != proc.Status || !saved.LocalSellAmount.Decimal.Equal(proc.LocalSellAmount.Decimal) {
+		t.Fatalf("claim changed business fields or was not durable")
+	}
+}
+
+func TestSupplierRefundStoreCannotDowngradeSettlementOrWriteOtherUUID(t *testing.T) {
+	db := setupProcurementTestDB(t)
+	order := createProcTestOrder(t, db, "REFUND-SNAPSHOT", constants.OrderStatusDelivered, constants.FulfillmentTypeUpstream)
+	proc := createTestProcurementOrder(t, db, 3, order.ID, order.OrderNo, "delivered")
+	proc.UpstreamOrderID = 9
+	proc.UpstreamOrderNo = "bound-uuid"
+	if err := db.Save(proc).Error; err != nil {
+		t.Fatal(err)
+	}
+	store := procurementgormstore.New(db)
+	detail := &procurementcontract.SupplierRefundOrder{OrderID: 9, OrderNo: "bound-uuid", State: "APPROVED", OrderStatus: "REFUNDED"}
+	if err := store.SaveSupplierRefund(proc.ID, detail, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	detail.State = "NONE"
+	detail.OrderStatus = "DELIVERED"
+	if err := store.SaveSupplierRefund(proc.ID, detail, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	detail.State = "DECLINED"
+	detail.OrderStatus = "REFUNDED"
+	detail.OrderNo = "other-uuid"
+	if err := store.SaveSupplierRefund(proc.ID, detail, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var saved procurementdomain.Order
+	if err := db.First(&saved, proc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.SupplierRefundState != "APPROVED" || saved.SupplierRefundOrderStatus != "REFUNDED" || saved.Status != proc.Status {
+		t.Fatalf("snapshot was downgraded or procurement status mutated")
+	}
+	var local orderdomain.Order
+	if err := db.First(&local, order.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !local.RefundedAmount.Decimal.IsZero() || local.Status != order.Status {
+		t.Fatal("supplier snapshot mutated buyer refund")
+	}
+}
 
 func TestProcurementStoreExcludesSoftDeletedRows(t *testing.T) {
 	db := setupProcurementTestDB(t)

@@ -76,6 +76,7 @@ const pendingOrder = number => ({
   let gateOptions = true
   const directOrderNo = 'MQ' + 'a'.repeat(32)
   page.on('pageerror', e => errors.push(e.message))
+  page.on('requestfailed', req => { if (!req.url().includes('/api/')) console.error(JSON.stringify({assetRequestFailed:req.url(),reason:req.failure()?.errorText})) })
   await context.addInitScript(() => {
     localStorage.setItem('locale', 'zh-CN')
     localStorage.setItem('user_token', 'synthetic-local-auth')
@@ -217,12 +218,14 @@ const pendingOrder = number => ({
       data = number === directOrderNo ? pendingOrder(number) : orders.get(number) || null
       if (!data) return route.fulfill({ status: 404, json: { status_code: 404, msg: 'Synthetic order not found', data: null } })
     }
+    else if (p === '/me/team') data = {owned_team:null,members:[],memberships:[],invitations:[],audit:[],requires_reauthentication:true}
     else if (p === '/auth/me' || p === '/me') data = { id: 1, nickname: '测试用户', email: 'buyer@example.test' }
-    else if (p === '/me/sessions/revoke-others') {
-      assert.equal(route.request().method(), 'POST')
+    else if (p === '/me/sessions') data = {items:[{id:'current',current:true,device_label:'本机 Chrome',auth_method:'password',created_at:new Date().toISOString(),last_seen_at:new Date().toISOString(),expires_at:new Date(Date.now()+900000).toISOString()},...(sessionRevocations?[]:[{id:'other',current:false,device_label:'另一台设备',auth_method:'password',created_at:new Date().toISOString(),last_seen_at:new Date().toISOString(),expires_at:new Date(Date.now()+900000).toISOString()}])]}
+    else if (p === '/me/sessions/other') {
+      assert.equal(route.request().method(), 'DELETE')
       assert.equal(route.request().headers().authorization, 'Bearer synthetic-local-auth')
       sessionRevocations++
-      data = { token: 'synthetic-replacement-auth', expires_at: new Date(Date.now() + 900000).toISOString() }
+      data = {revoked:true,current:false}
     }
     await route.fulfill({ json: { status_code: 0, msg: 'ok', data } })
   })
@@ -520,14 +523,15 @@ const pendingOrder = number => ({
     assert.equal(orders.get(standaloneOrder).status, 'paid')
     assert.equal(ordered, 2)
     await page.goto(base + '/me/security')
-    await page.getByRole('button', { name: '退出其他设备', exact: true }).click()
+    await page.locator('[data-security-section="sessions"]').waitFor({ state: 'visible' })
+    await page.locator('[data-session-id="other"]').getByRole('button', { name: '退出登录', exact: true }).click()
     const confirmationDialog = page.getByRole('alertdialog')
-    await confirmationDialog.getByText('其他设备将需要重新登录。', { exact: true }).waitFor()
+    await confirmationDialog.getByText('该设备将需要重新登录。是否继续？', { exact: true }).waitFor()
     assert.equal(sessionRevocations, 0)
-    await confirmationDialog.getByRole('button', { name: '退出其他设备', exact: true }).click()
-    await page.getByText('已退出其他设备。', { exact: true }).waitFor()
+    await confirmationDialog.getByRole('button', { name: '退出登录', exact: true }).click()
+    await page.getByText('该设备已退出登录。', { exact: true }).waitFor()
     assert.equal(sessionRevocations, 1)
-    assert.equal(await page.evaluate(() => localStorage.getItem('user_token')), 'synthetic-replacement-auth')
+    assert.equal(await page.evaluate(() => localStorage.getItem('user_token')), 'synthetic-local-auth')
     assert.equal(new URL(page.url()).pathname, '/me/security')
     assert.deepEqual(errors, [])
     const report = { passed: true, checks: ['brand', 'retail', 'slow_options_no_old_layout', 'unavailable_options_no_old_layout', 'code_quantity_and_cart', 'direct_single_buy', 'selection_url_history_reload', 'independent_checkout', 'no_quote_modal', 'quote_consent', 'quote_pending_then_eligible_result', 'known_quote_decline_blocks_order', 'supplier_expired_quote_blocks_order', 'safe_description_links_open_new_tab', 'wallet_payment_on_checkout', 'qr_payment_on_checkout', 'order_refresh_without_recreate', 'payment_retry_on_same_order', 'payment_completion_stays_on_checkout', 'partial_wallet_and_channel_fee', 'checkout_thumbnail_alignment', 'late_order_response_does_not_resume_payment', 'canceled_order_blocks_payment', 'standalone_wallet_payment_redirect', 'no_persisted_delivery_input', 'expired_quote_blocked', 'input_cleared_on_return_and_history', 'mobile_product_no_overflow', 'mobile_checkout_no_overflow', 'upgrade_four_plans', 'upgrade_plus_quote', 'same_order_input_update', 'revoke_other_devices_keeps_current_session', 'no_browser_exceptions'], synthetic_quote_requests: created, synthetic_orders: ordered, synthetic_payment_attempts: paymentAttempts.length, synthetic_updates: updated }

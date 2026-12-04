@@ -12,19 +12,19 @@
     </PanelHeading>
 
     <!-- Tab 切换 -->
-    <div class="flex gap-1 rounded-full bg-secondary p-1">
+    <div class="account-order-tabs">
       <button
         type="button"
-        class="flex-1 rounded-full py-2 text-sm font-semibold text-center transition-colors"
-        :class="activeTab === 'product' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+        class="account-order-tab"
+        :class="{ active: activeTab === 'product' }"
         @click="switchTab('product')"
       >
         {{ t('orders.tabs.product') }}
       </button>
       <button
         type="button"
-        class="flex-1 rounded-full py-2 text-sm font-semibold text-center transition-colors"
-        :class="activeTab === 'recharge' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+        class="account-order-tab"
+        :class="{ active: activeTab === 'recharge' }"
         @click="switchTab('recharge')"
       >
         {{ t('orders.tabs.recharge') }}
@@ -33,12 +33,12 @@
 
     <!-- 普通订单 Tab -->
     <template v-if="activeTab === 'product'">
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard :label="t('orders.stats.totalMatched')" :value="orderPagination.total" :icon="ShoppingBag" tone="info" mono />
-        <StatCard :label="t('orders.stats.currentPage')" :value="orders.length" :icon="Layers" tone="neutral" mono />
-        <StatCard :label="t('orders.stats.pendingPayment')" :value="pendingPaymentCount" :icon="Clock" tone="warning" mono />
-        <StatCard :label="t('orders.stats.finished')" :value="finishedCount" :icon="CheckCircle2" tone="success" mono />
-      </div>
+      <dl class="account-order-stats">
+        <div><dt>{{ t('orders.stats.totalMatched') }}</dt><dd>{{ orderPagination.total }}</dd></div>
+        <div><dt>{{ t('orders.stats.currentPage') }}</dt><dd>{{ orders.length }}</dd></div>
+        <div><dt>{{ t('orders.stats.pendingPayment') }}</dt><dd>{{ pendingPaymentCount }}</dd></div>
+        <div><dt>{{ t('orders.stats.finished') }}</dt><dd>{{ finishedCount }}</dd></div>
+      </dl>
 
       <div class="rounded-2xl border bg-card p-4 shadow-sm">
         <div class="flex flex-col gap-3 lg:flex-row lg:items-end">
@@ -96,68 +96,8 @@
         action-to="/products"
       />
 
-      <template v-else>
-        <div class="account-order-table">
-          <table>
-            <thead><tr>
-              <th>{{ t('orders.orderNo') }}</th><th>{{ t('orderDetail.createdAtLabel') }}</th>
-              <th>{{ t('personalCenter.wallet.table.amount') }}</th><th>{{ t('orders.filters.status') }}</th>
-              <th class="account-order-actions">{{ t('orders.viewDetails') }}</th>
-            </tr></thead>
-            <tbody><tr v-for="order in orders" :key="order.order_no">
-              <td><router-link :to="`/orders/${order.order_no}`" class="account-order-number">{{ order.order_no }}</router-link>
-                <div v-if="hasDiscount(order)" class="mt-2 flex flex-wrap gap-2 text-xs">
-                  <Badge v-if="hasDiscountAmount(order.discount_amount)" variant="success" size="sm">{{ t('orderDetail.couponDiscountLabel') }}：{{ formatDiscountMoney(order.discount_amount, order.currency) }}</Badge>
-                  <Badge v-if="hasDiscountAmount(order.promotion_discount_amount)" variant="danger" size="sm">{{ t('orderDetail.promotionDiscountLabel') }}：{{ formatDiscountMoney(order.promotion_discount_amount, order.currency) }}</Badge>
-                </div>
-              </td>
-              <td class="account-order-date">{{ formatDate(order.created_at) }}</td>
-              <td class="account-order-amount">{{ formatMoney(order.total_amount, order.currency) }}</td>
-              <td><Badge :variant="statusVariant(order.status)" size="sm">{{ statusLabel(order.status) }}</Badge></td>
-              <td><div class="account-order-actions">
-                <Button as-child variant="outline" size="sm"><router-link :to="`/orders/${order.order_no}`">{{ t('orders.viewDetails') }}</router-link></Button>
-                <Button v-if="order.status === 'pending_payment'" as-child size="sm"><router-link :to="`/pay?order_no=${order.order_no}`">{{ t('orders.payNow') }}</router-link></Button>
-              </div></td>
-            </tr></tbody>
-          </table>
-        </div>
-      <div class="account-mobile-orders space-y-4">
-        <div
-          v-for="order in orders"
-          :key="order.order_no"
-          class="rounded-2xl border bg-card p-6 shadow-sm transition-all transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md"
-        >
-          <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <div class="text-xs tabular-nums text-muted-foreground">{{ t('orders.orderNo') }}：{{ order.order_no }}</div>
-              <div class="mt-2 text-lg font-bold text-foreground">{{ formatMoney(order.total_amount, order.currency) }}</div>
-              <div v-if="hasDiscount(order)" class="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                <Badge v-if="hasDiscountAmount(order.discount_amount)" variant="success" size="sm">
-                  {{ t('orderDetail.couponDiscountLabel') }}：{{ formatDiscountMoney(order.discount_amount, order.currency) }}
-                </Badge>
-                <Badge v-if="hasDiscountAmount(order.promotion_discount_amount)" variant="danger" size="sm">
-                  {{ t('orderDetail.promotionDiscountLabel') }}：{{ formatDiscountMoney(order.promotion_discount_amount, order.currency) }}
-                </Badge>
-              </div>
-              <div class="mt-2 text-xs text-muted-foreground">{{ formatDate(order.created_at) }}</div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-3">
-              <Badge :variant="statusVariant(order.status)" size="sm">
-                {{ statusLabel(order.status) }}
-              </Badge>
-              <Button as-child variant="outline" size="sm">
-                <router-link :to="`/orders/${order.order_no}`">{{ t('orders.viewDetails') }}</router-link>
-              </Button>
-              <Button v-if="order.status === 'pending_payment'" as-child size="sm">
-                <router-link :to="`/pay?order_no=${order.order_no}`">{{ t('orders.payNow') }}</router-link>
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      </template>
+      <OrderAccordion v-else :orders="orders" @view="selectedOrderNo = $event" />
+      <OrderItemDialog :order-no="selectedOrderNo" @close="selectedOrderNo = ''" @changed="refreshOrdersCurrentPage" />
 
       <PaginationNav
         :current-page="orderPagination.page"
@@ -170,11 +110,11 @@
 
     <!-- 充值订单 Tab -->
     <template v-if="activeTab === 'recharge'">
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        <StatCard :label="t('orders.stats.totalMatched')" :value="rechargePagination.total" :icon="Wallet" tone="info" mono />
-        <StatCard :label="t('orders.stats.currentPage')" :value="rechargeOrders.length" :icon="Layers" tone="neutral" mono />
-        <StatCard :label="t('orders.stats.pendingPayment')" :value="rechargePendingCount" :icon="Clock" tone="warning" mono />
-      </div>
+      <dl class="account-order-stats">
+        <div><dt>{{ t('orders.stats.totalMatched') }}</dt><dd>{{ rechargePagination.total }}</dd></div>
+        <div><dt>{{ t('orders.stats.currentPage') }}</dt><dd>{{ rechargeOrders.length }}</dd></div>
+        <div><dt>{{ t('orders.stats.pendingPayment') }}</dt><dd>{{ rechargePendingCount }}</dd></div>
+      </dl>
 
       <div class="rounded-2xl border bg-card p-4 shadow-sm">
         <div class="flex flex-col gap-3 lg:flex-row lg:items-end">
@@ -232,7 +172,7 @@
         <div
           v-for="ro in rechargeOrders"
           :key="ro.recharge_no"
-          class="rounded-2xl border bg-card p-6 shadow-sm transition-all transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md"
+          class="rounded-xl border bg-card p-4"
         >
           <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
@@ -270,12 +210,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ShoppingBag, Layers, Clock, CheckCircle2, Wallet } from 'lucide-vue-next'
+import { ShoppingBag } from 'lucide-vue-next'
 import { userOrderAPI } from '../../api'
 import { walletAPI } from '../../api/wallet'
-import { orderStatusVariant, orderStatusLabel, type BadgeTone } from '../../utils/status'
+import { type BadgeTone } from '../../utils/status'
 import { debounceAsync } from '../../utils/debounce'
-import { amountToCents } from '../../utils/money'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -284,9 +223,11 @@ import { Input } from '@/components/ui/input'
 import EmptyState from '../../components/EmptyState.vue'
 import PaginationNav from '../../components/PaginationNav.vue'
 import PanelHeading from '../../components/shared/PanelHeading.vue'
-import StatCard from '../../components/shared/StatCard.vue'
+import OrderAccordion from '../../components/OrderAccordion.vue'
+import OrderItemDialog from '../../components/OrderItemDialog.vue'
 
 const { t } = useI18n()
+const selectedOrderNo = ref('')
 
 
 // ========== Tab 状态 ==========
@@ -396,8 +337,6 @@ const resetOrderFilters = () => {
 }
 const refreshOrdersCurrentPage = () => loadOrders(orderPagination.value.page)
 
-const statusLabel = (status: string) => orderStatusLabel(t, status)
-const statusVariant = (status: string) => orderStatusVariant(status)
 
 // ========== 充值订单 ==========
 const rechargeLoading = ref(false)
@@ -495,21 +434,6 @@ const formatMoney = (amount?: string, currency?: string) => {
   return `${amount} ${currency}`
 }
 
-const formatDiscountMoney = (amount?: string, currency?: string) => {
-  return hasDiscountAmount(amount) ? `-${formatMoney(amount, currency)}` : formatMoney(amount, currency)
-}
-
-const hasDiscountAmount = (amount?: string) => {
-  if (amount === null || amount === undefined || amount === '') return false
-  const valueCents = amountToCents(amount)
-  return valueCents !== null && valueCents > 0
-}
-
-const hasDiscount = (order: any) => {
-  if (!order) return false
-  return hasDiscountAmount(order.discount_amount) || hasDiscountAmount(order.promotion_discount_amount)
-}
-
 const formatDate = (raw?: string) => {
   if (!raw) return ''
   const date = new Date(raw)
@@ -528,7 +452,10 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.account-order-table{overflow-x:auto;border:1px solid var(--ui-border,#dee2e6);border-radius:12px;background:var(--ui-bg-card,#fff)}
-.account-order-table table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}.account-order-table th{padding:15px 18px;background:var(--ui-bg-muted,#f8f9fa);color:var(--ui-text-muted);font-size:12px;font-weight:600;white-space:nowrap}.account-order-table td{padding:20px 18px;border-top:1px solid var(--ui-border,#e9ecef);vertical-align:middle}.account-order-number{color:#1971c2;font-weight:600;overflow-wrap:anywhere}.account-order-number:hover{text-decoration:underline}.account-order-date{font-size:12px;color:var(--ui-text-muted)}.account-order-amount{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.account-order-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}.account-mobile-orders{display:none}
+.account-order-tabs{display:flex;gap:22px;border-bottom:1px solid var(--ui-border)}.account-order-tab{padding:10px 2px 12px;border-bottom:2px solid transparent;color:var(--ui-text-muted);font-size:14px;font-weight:600}.account-order-tab.active{color:var(--ui-accent);border-bottom-color:var(--ui-accent)}.account-order-tab:focus-visible{outline:2px solid var(--ui-accent);outline-offset:3px}
+.account-order-stats{display:flex;flex-wrap:wrap;gap:12px 24px;padding:13px 16px;border:1px solid var(--ui-border);border-radius:10px;background:var(--ui-bg-elevated)}.account-order-stats>div{display:flex;align-items:center;gap:9px;font-size:13px}.account-order-stats dt{color:var(--ui-text-muted)}.account-order-stats dd{font-weight:700;font-variant-numeric:tabular-nums}
+
+.account-order-table{overflow-x:auto;border:1px solid var(--ui-border,#dee2e6);border-radius:12px;background:var(--ui-bg-elevated,#fff)}
+.account-order-table table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}.account-order-table th{padding:15px 18px;background:var(--ui-bg-muted,#f8f9fa);color:var(--ui-text-muted);font-size:12px;font-weight:600;white-space:nowrap}.account-order-table td{padding:16px 18px;border-top:1px solid var(--ui-border,#e9ecef);vertical-align:middle}.account-order-number{color:#1971c2;font-weight:600;overflow-wrap:anywhere}.account-order-number:hover{text-decoration:underline}.account-order-date{font-size:12px;color:var(--ui-text-muted)}.account-order-amount{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.account-order-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}.account-mobile-orders{display:none}
 @media(max-width:760px){.account-order-table{display:none}.account-mobile-orders{display:block}}
 </style>

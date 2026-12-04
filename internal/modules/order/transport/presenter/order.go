@@ -14,6 +14,7 @@ import (
 
 // OrderSummary 订单列表响应（精简字段）
 type OrderSummary struct {
+	AccountTeamID           uint            `json:"account_team_id,omitempty"`
 	OrderNo                 string          `json:"order_no"`
 	Status                  string          `json:"status"`
 	Currency                string          `json:"currency"`
@@ -30,6 +31,7 @@ type OrderSummary struct {
 // NewOrderSummary 从 orderdomain.Order 构造 OrderSummary
 func NewOrderSummary(o *orderdomain.Order) OrderSummary {
 	s := OrderSummary{
+		AccountTeamID:           o.AccountTeamID,
 		OrderNo:                 o.OrderNo,
 		Status:                  o.Status,
 		Currency:                o.Currency,
@@ -63,6 +65,7 @@ func NewOrderSummaryList(orders []orderdomain.Order) []OrderSummary {
 
 // OrderDetail 订单详情响应（完整字段）
 type OrderDetail struct {
+	AccountTeamID            uint              `json:"account_team_id,omitempty"`
 	OrderNo                  string            `json:"order_no"`
 	GuestEmail               string            `json:"guest_email,omitempty"`
 	GuestLocale              string            `json:"guest_locale,omitempty"`
@@ -101,6 +104,7 @@ type OrderRefundResp struct {
 // 内部自动处理 upstream 类型伪装和成本价清除。
 func NewOrderDetail(o *orderdomain.Order) OrderDetail {
 	d := OrderDetail{
+		AccountTeamID:           o.AccountTeamID,
 		OrderNo:                 o.OrderNo,
 		GuestEmail:              o.GuestEmail,
 		GuestLocale:             o.GuestLocale,

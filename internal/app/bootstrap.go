@@ -2,11 +2,14 @@ package app
 
 import (
 	"errors"
+	aftersalesbootstrap "github.com/dujiao-next/internal/bootstrap/aftersales"
 
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver"
 	"github.com/dujiao-next/internal/app/jobs"
 	jobconsumer "github.com/dujiao-next/internal/app/jobs/consumer"
+	smsreceivebootstrap "github.com/dujiao-next/internal/bootstrap/smsreceive"
+	walletwithdrawbootstrap "github.com/dujiao-next/internal/bootstrap/walletwithdraw"
 	"github.com/dujiao-next/internal/config"
 )
 
@@ -22,6 +25,8 @@ func BuildRunner(cfg *config.Config, mode string) (*Runner, error) {
 	}
 
 	var services []Service
+	smsreceivebootstrap.Install(dependencies)
+	aftersalesbootstrap.Install(dependencies)
 
 	// 初始化 HTTP 服务
 	if mode == ModeAll || mode == ModeAPI {
@@ -39,6 +44,9 @@ func BuildRunner(cfg *config.Config, mode string) (*Runner, error) {
 			return nil, err
 		}
 		services = append(services, workerService)
+		services = append(services, walletwithdrawbootstrap.NewAlertWorker(walletwithdrawbootstrap.NewService(dependencies)))
+		services = append(services, smsreceivebootstrap.NewWorker(dependencies))
+		services = append(services, aftersalesbootstrap.NewWorker(dependencies))
 	}
 
 	// 如果没有服务被启动（例如模式错误或配置导致都没起），应该报错或至少打日志

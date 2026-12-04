@@ -230,3 +230,128 @@ test('normal delayed password sign-in still follows the requested return path', 
   assert.deepEqual(h.calls, ['password'])
   assert.deepEqual(h.redirects, ['/me/security'])
 })
+
+function storeHarness(initial = 'session-a') {
+  const storage = new Map<string, string>()
+  if (initial) { storage.set('user_token', initial); storage.set('user_profile', JSON.stringify({ id: 1 })) }
+  const listeners = new Map<string, Set<(event?: any) => void>>()
+  const cleanups: Array<() => void> = []
+  const redirects: string[] = []
+  const requests: Array<{ kind: string; token?: string; resolve: (v: any) => void; reject: (e: Error) => void }> = []
+  const defer = (kind: string, token?: string) => new Promise((resolve, reject) => requests.push({ kind, token, resolve, reject }))
+  const localStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  }
+  const window = {
+    addEventListener: (type: string, callback: (event: any) => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set())
+      listeners.get(type)!.add(callback)
+    },
+    removeEventListener: (type: string, callback: (event: any) => void) => listeners.get(type)?.delete(callback),
+    dispatchEvent: (event: { type: string }) => { for (const callback of listeners.get(event.type) || []) callback(event) },
+  }
+  const { useUserAuthStore } = loadModule('../src/stores/userAuth.ts', {
+    pinia: { defineStore: (_name: string, setup: () => unknown) => setup },
+    vue: {
+      ref: (value: unknown) => ({ value }), computed: (get: () => unknown) => ({ get value() { return get() } }),
+      onScopeDispose: (callback: () => void) => cleanups.push(callback),
+    },
+    'vue-router': { useRouter: () => ({ push: (path: string) => { redirects.push(path) } }) },
+    '../api': { userAuthAPI: { login: () => defer('login'), verify2FA: () => defer('2fa') } },
+    '../api/user': { userProfileAPI: { revokeOtherSessions: (token: string) => defer('revoke-others', token) } },
+    '../api/passkey': { passkeyAPI: {} }, '../utils/passkey': { getPasskey: () => {} },
+    '../api/client': { userApi: { post: (_path: string, _body: unknown, options: any) => defer('logout', options.headers.Authorization) } },
+  }, { localStorage, window, DOMException, console })
+  return {
+    auth: useUserAuthStore(), storage, redirects, requests,
+    crossTab: (token: string, id = 2) => {
+      if (token) { storage.set('user_token', token); storage.set('user_profile', JSON.stringify({ id })) }
+      else { storage.delete('user_token'); storage.delete('user_profile') }
+      window.dispatchEvent({ type: 'storage', key: 'user_token', storageArea: localStorage } as any)
+    },
+    unauthorized: () => { storage.clear(); window.dispatchEvent({ type: 'user-auth-storage-change' }) },
+    dispose: () => cleanups.forEach((callback) => callback()), listeners,
+  }
+}
+
+test('revoke-others captures its token and cannot overwrite another tab before storage event delivery', async () => {
+  const h = storeHarness()
+  const pending = h.auth.revokeOtherSessions()
+  assert.equal(h.requests[0]?.token, 'session-a')
+  h.storage.set('user_token', 'newer-session-b')
+  h.requests[0]!.resolve({ data: { data: { token: 'old-replacement' } } })
+  assert.equal(await pending, false)
+  assert.equal(h.storage.get('user_token'), 'newer-session-b')
+})
+
+test('cross-tab login and logout synchronize profile and clear transient challenges', () => {
+  const h = storeHarness()
+  h.auth.challengeToken.value = 'old-2fa'
+  h.auth.inviteTicket.value = 'old-invite'
+  h.crossTab('session-b', 9)
+  assert.equal(h.auth.token.value, 'session-b')
+  assert.equal(h.auth.user.value.id, 9)
+  assert.equal(h.auth.challengeToken.value, '')
+  assert.equal(h.auth.inviteTicket.value, '')
+  h.crossTab('')
+  assert.equal(h.auth.token.value, '')
+  assert.equal(h.auth.user.value, null)
+  h.dispose()
+  assert.equal(h.listeners.get('storage')?.size, 0)
+})
+
+test('conditional clear checks persistent token even before another tab notification', () => {
+  const h = storeHarness()
+  h.storage.set('user_token', 'session-b')
+  assert.equal(h.auth.clearAuthForToken('session-a', '/auth/login'), false)
+  assert.equal(h.auth.token.value, 'session-b')
+  assert.equal(h.storage.get('user_token'), 'session-b')
+  assert.equal(h.redirects.length, 0)
+  assert.equal(h.auth.clearAuthForToken('session-b', '/auth/login'), true)
+  assert.equal(h.storage.has('user_token'), false)
+  assert.deepEqual(h.redirects, ['/auth/login'])
+})
+
+test('logout revokes the captured credential and late failure leaves a later login intact', async () => {
+  const h = storeHarness()
+  const pending = h.auth.logout()
+  assert.equal(h.requests[0]?.token, 'Bearer session-a')
+  assert.equal(h.auth.token.value, '')
+  h.crossTab('session-b', 3)
+  h.requests[0]!.reject(new Error('old request failed'))
+  assert.equal(await pending, false)
+  assert.equal(h.auth.token.value, 'session-b')
+  assert.equal(h.storage.get('user_token'), 'session-b')
+  assert.equal(h.auth.user.value.id, 3)
+})
+
+test('overlapping sign-ins cannot let the older result replace a newer login', async () => {
+  const h = storeHarness('')
+  const older = h.auth.login({})
+  const newer = h.auth.login({})
+  h.requests[1]!.resolve({ data: { data: { token: 'session-b', user: { id: 2 } } } })
+  await newer
+  h.requests[0]!.resolve({ data: { data: { token: 'session-a', user: { id: 1 } } } })
+  await assert.rejects(older, { name: 'AbortError' })
+  assert.equal(h.storage.get('user_token'), 'session-b')
+  assert.equal(h.auth.user.value.id, 2)
+})
+
+test('a delayed 2FA completion cannot restore an account after a cross-tab login', async () => {
+  const h = storeHarness('')
+  h.auth.challengeToken.value = 'challenge-a'
+  const pending = h.auth.verify2FA({ code: 'synthetic' })
+  h.crossTab('session-b', 2)
+  h.requests[0]!.resolve({ data: { data: { token: 'session-a', user: { id: 1 } } } })
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(h.storage.get('user_token'), 'session-b')
+})
+
+test('same-tab authorization failure synchronizes reactive login state', () => {
+  const h = storeHarness()
+  h.unauthorized()
+  assert.equal(h.auth.token.value, '')
+  assert.equal(h.auth.user.value, null)
+})

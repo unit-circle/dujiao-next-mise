@@ -2,6 +2,8 @@ package application
 
 import (
 	"errors"
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
+	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,7 @@ import (
 
 // OrderService 订单服务
 type OrderService struct {
+	localProductGuard       func(productID, skuID uint) error
 	orderStore              ordercontract.Store
 	userRepo                usercontract.Store
 	productRepo             productcontract.Repository
@@ -54,6 +57,12 @@ type OrderService struct {
 	riskControlSvc          orderriskcontract.Controller
 	productMappingService   upstreamStockEnsurer
 	expireMinutes           int
+}
+
+// SetLocalProductGuard validates dedicated local entitlements before inventory
+// or wallet transactions begin. A nil guard preserves the original catalog flow.
+func (s *OrderService) SetLocalProductGuard(guard func(productID, skuID uint) error) {
+	s.localProductGuard = guard
 }
 
 type OrderMemberLevelService interface {
@@ -142,6 +151,7 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 
 // CreateOrderInput 创建订单输入
 type CreateOrderInput struct {
+	AccountTeamID       uint
 	UserID              uint
 	Tenant              resellercontract.TenantContext
 	Items               []CreateOrderItem
@@ -234,6 +244,7 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*orderdomain.Order, 
 	}
 	return s.createOrder(orderCreateParams{
 		UserID:              input.UserID,
+		AccountTeamID:       input.AccountTeamID,
 		Tenant:              input.Tenant,
 		Items:               input.Items,
 		CouponCode:          input.CouponCode,
@@ -274,6 +285,7 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 }
 
 type orderCreateParams struct {
+	AccountTeamID            uint
 	MiseBinding              *misequote.Binding
 	UserID                   uint
 	GuestEmail               string
@@ -443,6 +455,13 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 	if err != nil {
 		return nil, err
 	}
+	if s.localProductGuard != nil {
+		for _, item := range result.OrderItems {
+			if err := s.localProductGuard(item.ProductID, item.SKUID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var pricingCtx *resellercontract.OrderPricingContext
 	if s.resellerPricingResolver != nil {
 		pricingCtx, err = s.resellerPricingResolver.ApplyToOrderBuildResult(input.Tenant, input.UserID, result)
@@ -520,6 +539,7 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 	}
 	order := &orderdomain.Order{
 		OrderNo:                 orderNo,
+		AccountTeamID:           input.AccountTeamID,
 		UserID:                  input.UserID,
 		GuestEmail:              input.GuestEmail,
 		GuestPassword:           input.GuestPassword,
@@ -578,6 +598,7 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 			childOrder := &orderdomain.Order{
 				OrderNo:                 buildChildOrderNo(order.OrderNo, idx+1),
 				ParentID:                &order.ID,
+				AccountTeamID:           order.AccountTeamID,
 				UserID:                  order.UserID,
 				GuestEmail:              order.GuestEmail,
 				GuestPassword:           input.GuestPassword,
@@ -614,6 +635,11 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 			}
 			items := []orderdomain.OrderItem{plan.Item}
 			if err := orderStore.Create(childOrder, items); err != nil {
+				return err
+			}
+			capacityOrder := *childOrder
+			capacityOrder.Items = items
+			if err := ReserveSMSCapacity(tx, &capacityOrder); err != nil {
 				return err
 			}
 			if len(items) > 0 {
@@ -694,6 +720,15 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				return err
 			}
 		}
+		if order.AccountTeamID > 0 {
+			teams, teamErr := TeamOrders(tx)
+			if teamErr != nil {
+				return teamErr
+			}
+			if _, teamErr = teams.ReservePurchase(teamcontract.ReserveInput{TeamID: order.AccountTeamID, ActorUserID: order.UserID, OrderID: order.ID, Currency: order.Currency, Amount: order.TotalAmount, Now: now}); teamErr != nil {
+				return teamErr
+			}
+		}
 		if pricingCtx != nil {
 			resellerRepo := tx.ResellerOrders()
 			if err := resellerRepo.CreateOrderSnapshot(pricingCtx.BuildSnapshot(order.ID, now)); err != nil {
@@ -703,6 +738,16 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		return nil
 	})
 	if err != nil {
+		for _, teamErr := range []error{teamcontract.ErrForbidden, teamcontract.ErrLimitExceeded, teamcontract.ErrConflict, teamcontract.ErrInvalid} {
+			if errors.Is(err, teamErr) {
+				return nil, err
+			}
+		}
+		for _, smsErr := range []error{smscontract.ErrCapacity, smscontract.ErrCapacityUnavailable, smscontract.ErrDisabled, smscontract.ErrConflict} {
+			if errors.Is(err, smsErr) {
+				return nil, err
+			}
+		}
 		for _, couponErr := range []error{
 			couponcontract.ErrNotFound,
 			couponcontract.ErrUsageLimit,
@@ -832,12 +877,15 @@ func (s *OrderService) CreateMiseOrder(binding misequote.Binding, clientIP strin
 	if old, err := s.orderStore.GetByOrderNoAndUser(binding.OrderNo(), binding.UserID); err != nil {
 		return nil, err
 	} else if old != nil {
+		if old.AccountTeamID != binding.AccountTeamID {
+			return nil, teamcontract.ErrConflict
+		}
 		return old, nil
 	}
-	result, err := s.createOrder(orderCreateParams{UserID: binding.UserID, ClientIP: clientIP, Items: []CreateOrderItem{{ProductID: binding.ProductID, SKUID: binding.SKUID, Quantity: 1}}, MiseBinding: &binding})
+	result, err := s.createOrder(orderCreateParams{AccountTeamID: binding.AccountTeamID, UserID: binding.UserID, ClientIP: clientIP, Items: []CreateOrderItem{{ProductID: binding.ProductID, SKUID: binding.SKUID, Quantity: 1}}, MiseBinding: &binding})
 	if err != nil {
 		// A simultaneous retry may have committed the unique quote order first.
-		if old, readErr := s.orderStore.GetByOrderNoAndUser(binding.OrderNo(), binding.UserID); readErr == nil && old != nil {
+		if old, readErr := s.orderStore.GetByOrderNoAndUser(binding.OrderNo(), binding.UserID); readErr == nil && old != nil && old.AccountTeamID == binding.AccountTeamID {
 			return old, nil
 		}
 	}

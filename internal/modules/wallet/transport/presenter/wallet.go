@@ -12,13 +12,19 @@ import (
 
 // WalletAccountResp 钱包账户响应
 type WalletAccountResp struct {
-	Balance money.Amount `json:"balance"`
+	Balance          money.Amount `json:"balance"`
+	AvailableBalance money.Amount `json:"available_balance"`
+	FrozenBalance    money.Amount `json:"frozen_balance"`
+	TotalBalance     money.Amount `json:"total_balance"`
 }
 
 // NewWalletAccountResp 从 walletdomain.Account 构造响应
 func NewWalletAccountResp(a *walletdomain.Account) WalletAccountResp {
 	return WalletAccountResp{
-		Balance: a.Balance,
+		Balance:          a.Balance,
+		AvailableBalance: a.Balance,
+		FrozenBalance:    a.FrozenBalance,
+		TotalBalance:     money.FromDecimal(a.Balance.Decimal.Add(a.FrozenBalance.Decimal)),
 	}
 }
 

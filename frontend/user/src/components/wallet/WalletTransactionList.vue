@@ -35,7 +35,7 @@
                 {{ directionLabel(item.direction) }}
               </Badge>
             </TableCell>
-            <TableCell class="px-4 tabular-nums text-sm" :class="item.direction === 'in' ? 'text-success' : 'text-destructive'">
+            <TableCell class="px-4 tabular-nums text-sm" :class="item.direction === 'in' ? 'text-success' : item.direction === 'out' ? 'text-destructive' : 'text-muted-foreground'">
               {{ signedAmount(item.direction, item.amount, item.currency) }}
             </TableCell>
             <TableCell class="px-4 tabular-nums text-sm text-foreground">
@@ -110,6 +110,7 @@ const formatDate = (raw?: string) => {
 const directionLabel = (direction?: string) => {
   if (direction === 'in') return t('personalCenter.wallet.directionIn')
   if (direction === 'out') return t('personalCenter.wallet.directionOut')
+  if (direction === 'settlement') return t('walletWithdraw.settlement')
   return direction || '-'
 }
 
@@ -130,6 +131,7 @@ const signedAmount = (direction: string, amount?: string, currency?: string) => 
   const base = formatMoney(amount, currency)
   if (base === '-') return base
   if (direction === 'out') return `-${base}`
+  if (direction === 'settlement') return base
   return `+${base}`
 }
 </script>

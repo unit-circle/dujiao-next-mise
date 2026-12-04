@@ -154,7 +154,7 @@ func (h *UserHandler) GetOrderByOrderNo(c *gin.Context) {
 		return
 	}
 
-	order, err := h.orders.GetOrderByUserOrderNoForTenant(tenantFromRequest(c), orderNo, uid)
+	order, err := h.orders.GetAnyOrderByUserOrderNoForTenant(tenantFromRequest(c), orderNo, uid)
 	if err != nil {
 		if errors.Is(err, ErrOrderNotFound) {
 			ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)

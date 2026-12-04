@@ -10,6 +10,7 @@ import (
 	"github.com/dujiao-next/internal/modules/identity/jwttoken"
 	usercontract "github.com/dujiao-next/internal/modules/identity/user/contract"
 	userauthapp "github.com/dujiao-next/internal/modules/identity/userauth/application"
+	sessioncontract "github.com/dujiao-next/internal/modules/identity/userauth/session/contract"
 
 	"go.uber.org/zap"
 
@@ -337,7 +338,7 @@ func AdminRBACMiddleware(authzService *authz.Service) gin.HandlerFunc {
 }
 
 // UserJWTAuthMiddleware 用户 JWT 鉴权中间件
-func UserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store) gin.HandlerFunc {
+func UserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store, sessionChecks ...sessioncontract.Authorizer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if secretKey == "" {
 			msg := i18n.T(i18n.ResolveLocale(c), "error.jwt_secret_missing")
@@ -413,6 +414,13 @@ func UserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store) gin.Ha
 			response.Unauthorized(c, msg)
 			c.Abort()
 			return
+		}
+		if len(sessionChecks) > 0 {
+			if sessionChecks[0] == nil || sessionChecks[0].AuthorizeUserSession(c.Request.Context(), tokenString, c.ClientIP(), c.Request.UserAgent()) != nil {
+				response.Unauthorized(c, i18n.T(i18n.ResolveLocale(c), "error.token_revoked"))
+				c.Abort()
+				return
+			}
 		}
 		c.Set("user_id", claims.UserID)
 		c.Set("user_email", claims.Email)

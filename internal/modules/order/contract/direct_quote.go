@@ -32,10 +32,11 @@ type DirectTarget struct {
 	Fields       []QuoteField            `json:"fields"`
 }
 type DirectQuoteInput struct {
-	SKUCode     string            `json:"sku_code"`
-	UpgradeTier string            `json:"upgrade_tier"`
-	Inputs      map[string]string `json:"inputs"`
-	Consent     bool              `json:"consent"`
+	AccountTeamID uint              `json:"account_team_id,omitempty"`
+	SKUCode       string            `json:"sku_code"`
+	UpgradeTier   string            `json:"upgrade_tier"`
+	Inputs        map[string]string `json:"inputs"`
+	Consent       bool              `json:"consent"`
 }
 type DirectQuoteResult struct {
 	SKU                string    `json:"sku,omitempty"`

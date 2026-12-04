@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	"strconv"
 
 	paymentpresenter "github.com/dujiao-next/internal/modules/payment/transport/presenter"
@@ -320,6 +321,17 @@ func retryAfterSeconds(err error) int64 {
 }
 
 func respondPaymentCreateError(c *gin.Context, err error) {
+	for _, rule := range []mappedError{
+		{target: teamcontract.ErrForbidden, code: response.CodeForbidden, key: "error.account_team_forbidden"},
+		{target: teamcontract.ErrLimitExceeded, code: response.CodeBadRequest, key: "error.account_team_limit_exceeded"},
+		{target: teamcontract.ErrConflict, code: response.CodeBadRequest, key: "error.account_team_conflict"},
+	} {
+		if errors.Is(err, rule.target) {
+			ginutil.RespondError(c, rule.code, rule.key, nil)
+			return
+		}
+	}
+
 	respondWithMappedError(c, err, paymentCreateErrorRules, response.CodeInternal, "error.payment_create_failed")
 }
 

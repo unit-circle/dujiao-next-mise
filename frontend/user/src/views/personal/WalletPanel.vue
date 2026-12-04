@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6">
+  <div class="account-wallet space-y-5">
     <WalletBalanceCard
       :alert="walletAlert"
       :balance-display="balanceDisplay"
@@ -427,3 +427,7 @@ onUnmounted(() => {
   channelLoading.value = false
 })
 </script>
+
+<style scoped>
+.account-wallet :deep(.rounded-2xl.border.bg-card){padding:20px;border-radius:12px;box-shadow:none}
+</style>

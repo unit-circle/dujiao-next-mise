@@ -1,9 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  normalizeStockTotal,
+  availableStockFromQuantity,
   resolveSkuAvailableStock,
   resolveSkuStockDisplay,
 } from '../src/utils/publicStock.ts'
+
+test('unlimited public auto stock preserves -1 while zero and invalid stock remain unavailable', () => {
+  for (const fulfillment_type of ['auto', 'upstream', 'manual']) {
+    const product = { fulfillment_type, stock_display_mode: 'exact' }
+    for (const quantity of [-1, 0, 3]) {
+      const sku = { auto_stock_available: quantity, upstream_stock: quantity, manual_stock_total: quantity }
+      assert.equal(resolveSkuAvailableStock(product, sku), quantity === -1 ? null : quantity)
+    }
+  }
+  assert.equal(normalizeStockTotal('-1'), -1)
+  assert.equal(availableStockFromQuantity('-1'), null)
+  for (const invalid of [undefined, null, '', 'invalid', -2, -0.5, NaN, Infinity]) {
+    assert.equal(normalizeStockTotal(invalid), 0)
+    assert.equal(availableStockFromQuantity(invalid), 0)
+  }
+})
+
+test('hidden auto stock still honors an explicit sold-out status', () => {
+  const product = { fulfillment_type: 'auto', stock_display_mode: 'status' }
+  assert.equal(resolveSkuAvailableStock(product, { auto_stock_available: 0, stock_status: 'in_stock' }), null)
+  assert.equal(resolveSkuAvailableStock(product, { auto_stock_available: -1, stock_status: 'out_of_stock' }), 0)
+})
 
 test('hidden public stock does not expose exact sku purchase limit or count', () => {
   const product = { fulfillment_type: 'manual', stock_display_mode: 'status' }

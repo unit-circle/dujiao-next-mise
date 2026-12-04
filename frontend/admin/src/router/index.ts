@@ -14,6 +14,8 @@ const routes = [
     component: () => import('@/layouts/AdminLayout.vue'),
     meta: { requiresAuth: true },
     children: [
+      { path: 'after-sales', name: 'after-sales', component: () => import('@/views/admin/AfterSales.vue'), meta: { permission: 'GET:/admin/aftersales/requests' } },
+      { path: 'sms-receive', name: 'sms-receive', component: () => import('@/views/admin/SmsReceive.vue'), meta: { permission: 'GET:/admin/sms-receive/settings' } },
       {
         path: '',
         name: 'dashboard-home',
@@ -101,6 +103,18 @@ const routes = [
         name: 'wallet-config',
         component: () => import('@/views/admin/Wallet.vue'),
         meta: { permission: 'GET:/admin/settings' },
+      },
+      {
+        path: 'wallet-withdrawals',
+        name: 'wallet-withdrawals',
+        component: () => import('@/views/admin/WalletWithdrawals.vue'),
+        meta: { permission: 'GET:/admin/wallet/withdrawals' },
+      },
+      {
+        path: 'wallet-withdrawal-settings',
+        name: 'wallet-withdrawal-settings',
+        component: () => import('@/views/admin/WithdrawSettings.vue'),
+        meta: { permission: 'GET:/admin/wallet/withdrawal-settings' },
       },
       {
         path: 'payment-channels',
@@ -402,6 +416,8 @@ const PAYMENT_PROTECTED_ROUTE_NAMES = new Set<string>([
   'payment-channels',
   'wallet-config',
   'wallet-recharges',
+  'wallet-withdrawals',
+  'wallet-withdrawal-settings',
   'reconciliation',
   'affiliates-withdraws',
   'affiliates-commissions',

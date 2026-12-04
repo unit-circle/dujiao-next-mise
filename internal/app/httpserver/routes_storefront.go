@@ -3,9 +3,15 @@ package httpserver
 import (
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
+	accountteambootstrap "github.com/dujiao-next/internal/bootstrap/accountteam"
 	affiliatebootstrap "github.com/dujiao-next/internal/bootstrap/affiliate"
+	aftersalesbootstrap "github.com/dujiao-next/internal/bootstrap/aftersales"
+	commissiontransferwiring "github.com/dujiao-next/internal/bootstrap/commissiontransfer"
+	guestclaimbootstrap "github.com/dujiao-next/internal/bootstrap/guestclaim"
 	orderbootstrap "github.com/dujiao-next/internal/bootstrap/order"
+	smsreceivebootstrap "github.com/dujiao-next/internal/bootstrap/smsreceive"
 	userauthwiring "github.com/dujiao-next/internal/bootstrap/userauth"
+	walletwithdrawbootstrap "github.com/dujiao-next/internal/bootstrap/walletwithdraw"
 	"github.com/dujiao-next/internal/config"
 	affiliatetransport "github.com/dujiao-next/internal/modules/affiliate/transport/http"
 	apicredentialtransport "github.com/dujiao-next/internal/modules/apicredential/transport/http"
@@ -16,6 +22,7 @@ import (
 	producthttp "github.com/dujiao-next/internal/modules/catalog/product/transport/http"
 	contenttransport "github.com/dujiao-next/internal/modules/content/transport/http"
 	giftcardtransport "github.com/dujiao-next/internal/modules/giftcard/transport/http"
+	sessionhttp "github.com/dujiao-next/internal/modules/identity/userauth/session/transport/http"
 	userauthtransport "github.com/dujiao-next/internal/modules/identity/userauth/transport/http"
 	memberleveltransport "github.com/dujiao-next/internal/modules/memberlevel/transport/http"
 	ordertransport "github.com/dujiao-next/internal/modules/order/transport/http"
@@ -24,6 +31,7 @@ import (
 	resellertransport "github.com/dujiao-next/internal/modules/reseller/transport/http/user"
 	publicconfigtransport "github.com/dujiao-next/internal/modules/settings/transport/http/public"
 	wallettransport "github.com/dujiao-next/internal/modules/wallet/transport/http"
+	walletwithdrawhttp "github.com/dujiao-next/internal/modules/wallet/withdrawal/transport/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -46,6 +54,7 @@ func registerStorefrontRoutes(
 	publicMemberLevelHandler *memberleveltransport.PublicHandler,
 	userMemberLevelHandler *memberleveltransport.UserHandler,
 	userProfileHandler *userauthtransport.UserProfileHandler,
+	userSessionHandler *sessionhttp.UserSessionsHandler,
 	userEmailHandler *userauthtransport.UserEmailHandler,
 	userPasswordHandler *userauthtransport.UserPasswordHandler,
 	userVerifyHandler *userauthtransport.UserVerifyHandler,
@@ -74,11 +83,13 @@ func registerStorefrontRoutes(
 	storefront.Use(middleware.ResellerTenantMiddleware(c.ResellerDomainResolver))
 	affiliateHandler := affiliatebootstrap.NewStorefrontHandler(c)
 	directHandler := orderbootstrap.NewDirectQuoteHandler(c)
+	guestClaims := guestclaimbootstrap.NewGuestClaimHandler(c)
 	passkeys := userauthwiring.NewPasskeys(c, user2FAHandler)
 	publicConfigHandler.SetPasskeyAvailability(cfg.Passkey.AllowsHost)
 
 	// 公开接口
 	public := storefront.Group("/public")
+	smsreceivebootstrap.RegisterPublic(public.Group("", middleware.RateLimitMiddleware(redisClient, guestReadRule, middleware.KeyByIP)), c)
 	{
 		publicconfigtransport.RegisterPublicRoutes(public, publicConfigHandler)
 		public.GET("/direct-options", middleware.RateLimitMiddleware(redisClient, guestReadRule, middleware.KeyByIP), directHandler.Describe)
@@ -140,7 +151,24 @@ func registerStorefrontRoutes(
 
 	// 用户接口（需鉴权）
 	user := storefront.Group("")
-	user.Use(middleware.UserJWTAuthMiddleware(cfg.UserJWT.SecretKey, c.UserStore))
+	user.Use(middleware.UserJWTAuthMiddleware(cfg.UserJWT.SecretKey, c.UserStore, c.UserAuthService))
+	sessionhttp.RegisterUserSessionRoutes(user, userSessionHandler)
+	accountLimit := func(purpose string) gin.HandlerFunc {
+		rule := authRule
+		rule.Prefix += ":" + purpose
+		return middleware.RateLimitMiddleware(redisClient, rule, middleware.KeyByUserIDAndIP)
+	}
+	guestClaims.Register(user, accountLimit("guest_claim"))
+	accountteambootstrap.NewHandler(c).Register(user, accountLimit("account_team"))
+	commissiontransferwiring.New(c).Register(user, accountLimit("commission_transfer"))
+	walletReadRule := authRule
+	walletReadRule.Prefix += ":wallet_read"
+	walletReadRule.WindowSeconds, walletReadRule.MaxRequests, walletReadRule.BlockSeconds = 60, 120, 60
+	walletwithdrawhttp.RegisterUserRoutes(user.Group("", middleware.RateLimitMiddleware(redisClient, walletReadRule, middleware.KeyByUserIDAndIP)), walletwithdrawhttp.New(walletwithdrawbootstrap.NewService(c)), accountLimit("wallet_withdraw_write"))
+	smsReadRule := walletReadRule
+	smsReadRule.Prefix += ":sms_receive"
+	smsreceivebootstrap.RegisterUser(user.Group("", middleware.RateLimitMiddleware(redisClient, smsReadRule, middleware.KeyByUserIDAndIP)), c)
+	aftersalesbootstrap.RegisterUser(user.Group("", middleware.RateLimitMiddleware(redisClient, walletReadRule, middleware.KeyByUserIDAndIP)), c)
 	passkeys.RegisterAccount(user, middleware.RateLimitMiddleware(redisClient, passkeyManageRule, middleware.KeyByUserIDAndIP))
 	{
 		userauthtransport.RegisterUserProfileRoutes(user, userProfileHandler)

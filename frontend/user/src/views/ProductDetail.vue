@@ -3,6 +3,7 @@
   <MiseProductDetail v-else-if="product && miseAvailable" :product="product" :skus="activeSkus"
     :selected-sku="selectedSku" v-model:selected-sku-id="selectedSkuId" v-model:quantity="quantity"
     :images="images" :sku-label="skuDisplayText" :can-purchase="canPurchase" :warning="purchaseWarning"
+    :code-price="detailPrice.final" :wholesale-rules="selectedSkuWholesaleRules" :wholesale-tier-label="formatWholesaleTier"
     :direct-available="miseDirectAvailable" :direct-loading="miseDirectLoading" :direct-error="miseDirectError" @buy="buyNow" @cart="addToCart" />
   <div v-else class="product-detail-page min-h-screen bg-background pb-16 pt-24 text-foreground">
     <div class="container mx-auto px-4">
@@ -60,10 +61,10 @@
                 <Lock v-else class="h-3 w-3" />
                 {{ getPurchaseTypeLabel(product.purchase_type) }}
               </Badge>
-              <Badge :variant="product.fulfillment_type === 'auto' ? 'info' : 'neutral'">
-                <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3" />
+              <Badge :variant="displayFulfillmentType(product) === 'auto' ? 'info' : 'neutral'">
+                <Zap v-if="displayFulfillmentType(product) === 'auto'" class="h-3 w-3" />
                 <Clock v-else class="h-3 w-3" aria-hidden="true" />
-                {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+                {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
               </Badge>
               <Badge :variant="getStockBadgeVariant(product.stock_status)">
                 {{ getStockStatusLabel(product) }}
@@ -171,6 +172,7 @@
             </div>
 
             <!-- 购买按钮：小屏滚出视野后由底部固定条接管 -->
+            <SmsCapacityLabel :product="product" class="mt-4" />
             <div ref="purchaseActionsRef" class="mt-6 space-y-3">
               <Alert v-if="cannotPurchaseReason" variant="destructive">
                 <AlertDescription class="font-semibold">{{ cannotPurchaseReason }}</AlertDescription>
@@ -234,6 +236,8 @@
           </div>
         </div>
 
+        <ProductRefundPolicy :product="product" class="mt-6" />
+
         <div class="mt-8">
           <router-link :to="backToListTo" class="theme-pill-link gap-1 pl-2.5 pr-3.5">
             <ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
@@ -283,6 +287,10 @@
 </template>
 
 <script setup lang="ts">
+import SmsCapacityLabel from "@/components/SmsCapacityLabel.vue"
+import ProductRefundPolicy from '../components/ProductRefundPolicy.vue'
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 import MiseProductDetail from '../components/MiseProductDetail.vue'
 import MiseProductSkeleton from '../components/MiseProductSkeleton.vue'
 import { computed, ref, onUnmounted } from 'vue'
@@ -292,7 +300,6 @@ import { getImageUrl } from '../utils/image'
 import { processHtmlForDisplay } from '../utils/content'
 import { useProductDetail } from '../composables/useProductDetail'
 import ProductStage from '../components/product/ProductStage.vue'
-import { resolveDetailPrice } from '../utils/detailPrice'
 import ProductMobileBar from '../components/product/ProductMobileBar.vue'
 import BreadcrumbNav from '../components/BreadcrumbNav.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -326,16 +333,14 @@ const setupMobileBarObserver = () => {
 const {
   getLocalizedText, siteCurrency, formatPrice,
   getPurchaseTypeLabel, getFulfillmentTypeLabel, getStockBadgeVariant, getStockStatusLabel,
-  hasPromotionPrice, getPromotionPriceAmount, getPromotionSaveAmount,
-  hasSkuPromotionPrice, getSkuPromotionSaveAmount,
+  hasPromotionPrice,
+  hasSkuPromotionPrice,
   hasPromotionRules, getPromotionRules,
   formatPromotionRule, formatWholesaleTier, formatRelatedPostDate, normalizeSkuId,
   loading, product, relatedPosts, currentImage, selectedSkuId, quantity, purchaseWarning,
   activeSkus, selectedSku,
-  selectedSkuMemberPrice, hasMemberPrice,
-  hasSelectedSkuWholesalePrice, selectedSkuWholesaleFinalIsMember, selectedSkuWholesaleFinalPrice,
-  selectedSkuWholesaleRules,
-  selectedSkuPromotionPrice, selectedSkuPromotionFinalIsMember, selectedSkuPromotionFinalPrice,
+  hasSelectedSkuWholesalePrice,
+  detailPrice, selectedSkuWholesaleRules,
   showSelectedSkuMemberBadge,
   isSkuPurchasable, skuDisplayText, skuStockText, skuStockBadgeClass,
   quantityEffectiveLimit, quantityEffectiveMin, handleQuantityInput,
@@ -362,26 +367,7 @@ const TONE = {
 
 // 当前要展示的价格：成交价、划线原价、优惠说明、强调色。取舍规则见 resolveDetailPrice
 const price = computed(() => {
-  const sku = selectedSku.value
-  const item = product.value
-  const resolved = resolveDetailPrice({
-    skuPrice: sku?.price_amount,
-    wholesale: sku && hasSelectedSkuWholesalePrice.value
-      ? { final: selectedSkuWholesaleFinalPrice.value, isMember: selectedSkuWholesaleFinalIsMember.value }
-      : undefined,
-    skuPromotion: sku && hasSkuPromotionPrice(sku)
-      ? {
-          price: selectedSkuPromotionPrice.value,
-          save: getSkuPromotionSaveAmount(sku),
-          memberFinal: selectedSkuPromotionFinalIsMember.value ? selectedSkuPromotionFinalPrice.value : undefined,
-        }
-      : undefined,
-    memberPrice: hasMemberPrice.value ? selectedSkuMemberPrice.value : undefined,
-    productPrice: item?.price_amount,
-    productPromotion: hasPromotionPrice(item)
-      ? { price: getPromotionPriceAmount(item), save: getPromotionSaveAmount(item) }
-      : undefined,
-  })
+  const resolved = detailPrice.value
   const saved = `${t('products.saveAmount')} ${formatPrice(resolved.saved, siteCurrency.value)}`
   const tag = { member: t('products.memberPriceTag'), wholesale: t('products.wholesaleTag') }[resolved.kind as 'member' | 'wholesale']
   return {

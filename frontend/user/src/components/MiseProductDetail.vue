@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import ProductRefundPolicy from './ProductRefundPolicy.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, Package, Truck } from 'lucide-vue-next'
@@ -13,6 +14,9 @@ const props = defineProps<{
   selectedSku: any
   selectedSkuId: number
   quantity: number
+  codePrice: unknown
+  wholesaleRules: any[]
+  wholesaleTierLabel: (tier: any) => string
   images: string[]
   skuLabel: (sku: any) => string
   canPurchase: boolean
@@ -38,7 +42,12 @@ const mode = computed(() => upgrade.value ? 'direct' : miseDeliveryMode(querySku
 const tier = computed(() => miseUpgradeTier(querySku(route.query.sku)) || 'plus')
 const selectedCode = computed(() => String(props.selectedSku?.sku_code || ''))
 const currentImage = ref(0)
-const price = computed(() => formatPrice(props.selectedSku?.price_amount || props.product.price_amount, siteCurrency.value))
+const price = computed(() => formatPrice(
+  mode.value === 'code' && !upgrade.value && !customCredits.value
+    ? props.codePrice
+    : props.selectedSku?.price_amount || props.product.price_amount,
+  siteCurrency.value,
+))
 watch(() => props.product.id, () => { currentImage.value = 0 })
 
 function navigateSku(sku: string) {
@@ -97,6 +106,12 @@ function buy() {
         </div>
         <div class="mise-buy-panel">
           <strong class="mise-price">{{ upgrade || customCredits ? t('mise.accountQuote') : price }}</strong>
+          <div v-if="mode === 'code' && !upgrade && !customCredits && wholesaleRules.length" class="mise-wholesale-rules">
+            <h2>{{ t('products.wholesaleRulesTitle') }}</h2>
+            <ul>
+              <li v-for="rule in wholesaleRules" :key="`${rule.sku_id || rule.sku_code || 'all'}-${rule.min_quantity}`">{{ wholesaleTierLabel(rule) }}</li>
+            </ul>
+          </div>
           <p class="mise-delivery-note"><Truck :size="18" />{{ t('mise.deliveryAfterPayment') }}</p>
           <RouterLink v-if="mode === 'direct'" class="text-sm text-primary underline underline-offset-4" to="/blog/direct-delivery-guide">{{ t('mise.usageGuide') }}</RouterLink>
           <template v-if="mode === 'code' && !upgrade">
@@ -119,6 +134,7 @@ function buy() {
       <h2>{{ t('mise.details') }}</h2>
       <div class="prose dark:prose-invert max-w-none" v-html="processHtmlForDisplay(getLocalizedText(product.content))"></div>
     </section>
+    <ProductRefundPolicy :product="{ ...product, is_mapped: true }" />
   </main>
 </template>
 
@@ -131,6 +147,7 @@ function buy() {
 h1{font-size:36px;font-weight:750;line-height:1.2;letter-spacing:-.025em;margin:-10px 0 4px}h2{font-size:16px;font-weight:600;margin-bottom:9px}
 .mise-description{color:var(--ui-text-muted);line-height:1.7;white-space:pre-line}.mise-options{display:flex;flex-wrap:wrap;gap:10px}.mise-options button{padding:10px 20px;border:1px solid #ced4da;border-radius:9px;background:var(--ui-bg-elevated);font-weight:600;min-height:42px}.mise-options button.active{border-color:#d0ebff;background:#d0ebff;color:#1864ab}
 button{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.mise-buy-panel{padding:24px;border:1px solid #dee2e6;background:color-mix(in srgb,var(--ui-bg-page) 93%,#8795a8);border-radius:10px;display:flex;flex-direction:column;gap:16px}
+.mise-wholesale-rules{padding:14px;border:1px solid #b8d9f5;border-radius:8px;background:color-mix(in srgb,var(--ui-bg-elevated) 92%,#1971c2)}.mise-wholesale-rules h2{font-size:14px;margin:0 0 8px}.mise-wholesale-rules ul{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0;padding:0}.mise-wholesale-rules li{padding:5px 9px;border-radius:6px;background:var(--ui-bg-elevated);font-size:13px;line-height:1.5}
 .mise-price{font-size:24px;font-weight:700}.mise-delivery-note{display:flex;align-items:center;gap:10px}.mise-quantity{display:flex;flex-direction:column;align-items:flex-start;gap:5px;font-weight:600}.mise-quantity input{width:126px;padding:10px 14px;background:var(--ui-bg-elevated);border:1px solid #ced4da;border-radius:8px}
 .mise-buy-actions{display:flex;gap:18px}.mise-buy-actions>*{flex:1}.mise-primary,.mise-secondary{min-height:42px;border-radius:9px;padding:10px 20px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:14px}.mise-primary{background:#1971c2;color:#fff;border:1px solid #1971c2;width:100%}.mise-primary:hover:not(:disabled){background:#1864ab}.mise-secondary{border:1px solid #ced4da;background:var(--ui-bg-elevated)}
 .mise-description-card{margin-top:28px;padding:34px;border:1px solid #dee2e6;border-radius:10px}.mise-description-card>h2{font-size:24px;margin-bottom:24px}.mise-error{color:#c92a2a;font-size:14px}.mise-option-status{color:var(--ui-text-muted);font-size:14px}.mise-thumbnail{width:60px;height:42px;object-fit:cover}

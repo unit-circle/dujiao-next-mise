@@ -160,6 +160,11 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 		productRepo := repositories.Products
 		skuRepo := repositories.SKUs
 		cardSecretRepo := repositories.CardSecrets
+		if !input.AllowSMSEntitlementChange {
+			if err := preserveSMSEntitlements(skuRepo, product.ID, fulfillmentType, normalizedSKUs); err != nil {
+				return err
+			}
+		}
 		if len(normalizedSKUs) > 0 {
 			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs); err != nil {
 				return err

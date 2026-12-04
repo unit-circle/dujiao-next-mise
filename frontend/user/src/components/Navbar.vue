@@ -69,22 +69,21 @@
             <Button
               variant="ghost"
               size="icon"
-              class="hidden text-muted-foreground lg:inline-flex [&_svg]:size-[22px]"
+              class="text-muted-foreground [&_svg]:size-[22px]"
               :aria-label="userAuthStore.isAuthenticated ? t('navbar.personalCenter') : t('navbar.login')"
             >
-              <User class="size-[22px]" aria-hidden="true" />
+              <span v-if="userAuthStore.isAuthenticated" class="account-menu-avatar" aria-hidden="true">{{ accountInitial }}</span><User v-else class="size-[22px]" aria-hidden="true" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" class="w-44 p-2">
+          <PopoverContent align="end" class="w-64 p-2" data-testid="account-menu">
             <template v-if="userAuthStore.isAuthenticated">
-              <Button as-child variant="ghost" size="sm" class="w-full justify-start">
-                <router-link to="/me" @click="accountOpen = false">
-                  <User aria-hidden="true" />{{ t('navbar.personalCenter') }}
-                </router-link>
+              <div class="account-menu-identity"><span class="account-menu-profile-avatar" aria-hidden="true">{{ accountInitial }}</span><div><strong>{{ accountName }}</strong><p>{{ userAuthStore.user?.email }}</p></div></div>
+              <TeamWorkspaceSelector />
+              <Button v-for="item in accountLinks" :key="item.path" as-child variant="ghost" size="sm" class="w-full justify-start">
+                <router-link :to="item.path" @click="accountOpen = false"><component :is="item.icon" aria-hidden="true" />{{ t(item.label) }}</router-link>
               </Button>
-              <Button variant="ghost" size="sm" class="w-full justify-start text-destructive" @click="logout">
-                <LogOut aria-hidden="true" />{{ t('navbar.logout') }}
-              </Button>
+              <div class="my-2 border-t" />
+              <Button variant="ghost" size="sm" class="w-full justify-start text-destructive" @click="logout"><LogOut aria-hidden="true" />{{ t('navbar.logout') }}</Button>
             </template>
             <template v-else>
               <Button as-child variant="ghost" size="sm" class="w-full justify-start">
@@ -209,13 +208,14 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '../stores/app'
 import { useCartStore } from '../stores/cart'
+import TeamWorkspaceSelector from './TeamWorkspaceSelector.vue'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useTheme } from '../utils/theme'
 import { getImageUrl } from '../utils/image'
 import { useNavConfig, type NavItem } from '../composables/useNavConfig'
 import {
   Sun, Moon, ShoppingCart, ClipboardList, LogIn, User, LogOut, Languages,
-  EllipsisVertical, LayoutGrid, X,
+  EllipsisVertical, LayoutGrid, X, Settings, KeyRound, Users,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -230,6 +230,16 @@ const { primaryNavItems, secondaryNavItems, isListMode } = useNavConfig()
 const showMobileMenu = ref(false)
 const langOpen = ref(false)
 const accountOpen = ref(false)
+const accountName = computed(() => String(userAuthStore.user?.nickname || userAuthStore.user?.email || '').trim())
+const accountInitial = computed(() => Array.from(accountName.value)[0]?.toUpperCase() || 'U')
+const accountLinks = [
+  { path: '/me', label: 'accountConsole.overview', icon: LayoutGrid },
+  { path: '/sms', label: 'smsReceive.nav', icon: ClipboardList },
+  { path: '/me/orders', label: 'personalCenter.tabs.orders', icon: ClipboardList },
+  { path: '/me/team', label: 'accountConsole.team', icon: Users },
+  { path: '/me/api', label: 'accountConsole.apiKeys', icon: KeyRound },
+  { path: '/me/security', label: 'accountConsole.settings', icon: Settings },
+]
 const cartBounce = ref(false)
 
 const useHelpLabel = (item: NavItem): NavItem =>
@@ -311,6 +321,8 @@ watch(cartCount, (newVal, oldVal) => {
 </script>
 
 <style scoped>
+.account-menu-avatar{width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:var(--ui-accent-soft,#d0ebff);color:var(--ui-accent,#1971c2);font-size:14px;font-weight:700}.account-menu-identity{display:flex;align-items:center;gap:12px;padding:9px 8px 14px;margin-bottom:6px;border-bottom:1px solid var(--ui-border);min-width:0}.account-menu-profile-avatar{width:38px;height:38px;flex-shrink:0;display:grid;place-items:center;border-radius:50%;font-size:18px;font-weight:700;background:var(--ui-accent-soft,#d0ebff);color:var(--ui-accent,#1971c2)}.account-menu-identity>div{min-width:0}.account-menu-identity strong{font-size:14px;display:block;overflow-wrap:anywhere}.account-menu-identity p{font-size:12px;margin-top:4px;color:var(--ui-text-muted);overflow-wrap:anywhere}
+
 .scrollbar-hide {
   -ms-overflow-style: none;
   scrollbar-width: none;

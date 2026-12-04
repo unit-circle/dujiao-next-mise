@@ -18,6 +18,7 @@ import { getImageUrl } from '@/utils/image'
 import { orderEmailSceneKeys } from '@/utils/orderEmailTemplates'
 import MediaPicker from '@/components/admin/MediaPicker.vue'
 import SettingsSMTPTab from './components/SettingsSMTPTab.vue'
+import SettingsSMSTab from './components/SettingsSMSTab.vue'
 import SettingsCaptchaTab from './components/SettingsCaptchaTab.vue'
 import SettingsOrderEmailTemplateTab from './components/SettingsOrderEmailTemplateTab.vue'
 import SettingsNavigationTab from './components/SettingsNavigationTab.vue'
@@ -27,6 +28,7 @@ import SettingsUpstreamSyncTab from './components/SettingsUpstreamSyncTab.vue'
 const { t } = useI18n()
 const loading = ref(false)
 const smtpTabRef = ref<InstanceType<typeof SettingsSMTPTab>>()
+const smsTabRef = ref<InstanceType<typeof SettingsSMSTab>>()
 const captchaTabRef = ref<InstanceType<typeof SettingsCaptchaTab>>()
 const orderEmailTemplateTabRef = ref<InstanceType<typeof SettingsOrderEmailTemplateTab>>()
 const navigationTabRef = ref<InstanceType<typeof SettingsNavigationTab>>()
@@ -80,6 +82,7 @@ const tabs = computed(() => [
   { label: t('admin.settings.tabs.legal'), value: 'legal' },
   { label: t('admin.settings.tabs.homeAnnouncement'), value: 'home_announcement' },
   { label: t('admin.settings.tabs.smtp'), value: 'smtp' },
+  { label: t('admin.accountConsole.sms.title'), value: 'sms' },
   { label: t('admin.settings.tabs.orderEmailTemplate'), value: 'order_email_template' },
   { label: t('admin.settings.tabs.captcha'), value: 'captcha' },
   { label: t('admin.settings.tabs.telegram'), value: 'telegram' },
@@ -766,6 +769,10 @@ const saveDashboardSettings = async () => {
 }
 
 const saveSettings = async () => {
+  if (currentTab.value === 'sms') {
+    await smsTabRef.value?.save()
+    return
+  }
   if (currentTab.value === 'smtp') {
     await smtpTabRef.value?.save()
     return
@@ -1420,6 +1427,9 @@ onMounted(() => {
         <SettingsHomeAnnouncementTab ref="homeAnnouncementTabRef" :current-lang="currentLang" @saved="fetchSettings" />
       </TabsContent>
 
+      <TabsContent value="sms" :forceMount="true" v-show="currentTab === 'sms'" class="mt-0">
+        <SettingsSMSTab ref="smsTabRef" />
+      </TabsContent>
       <TabsContent value="smtp" :forceMount="true" v-show="currentTab === 'smtp'" class="mt-0">
         <SettingsSMTPTab ref="smtpTabRef" :data="smtpData" @saved="fetchSettings" />
       </TabsContent>

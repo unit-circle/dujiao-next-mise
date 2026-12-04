@@ -1,35 +1,21 @@
 <template>
   <main class="mise-account">
     <div class="mise-account-container">
-      <nav class="mise-account-nav" :aria-label="t('personalCenter.navigation.label')">
-        <div class="mise-account-primary">
-          <button v-for="item in primarySections" :key="item.key" type="button"
-            :class="{ active: currentSection === item.key }" :aria-current="currentSection === item.key ? 'page' : undefined"
-            @click="switchSection(item.key)">
-            <component :is="item.icon" :size="17" aria-hidden="true" />
-            {{ t(item.key === 'affiliate' ? 'personalCenter.navigation.invites' : item.label) }}
-          </button>
-        </div>
-        <details ref="moreMenu" class="mise-account-more" :class="{ 'secondary-active': secondaryActive }">
-          <summary>{{ t('personalCenter.navigation.more') }}<ChevronRight :size="15" aria-hidden="true" /></summary>
-          <div class="mise-account-secondary">
-            <button v-for="item in secondarySections" :key="item.key" type="button"
-              :class="{ active: currentSection === item.key }" :aria-current="currentSection === item.key ? 'page' : undefined"
-              @click="switchSection(item.key)">
-              <component :is="item.icon" :size="16" aria-hidden="true" />{{ t(item.label) }}
-            </button>
-          </div>
-        </details>
-      </nav>
-      <div class="mise-account-identity">
-        <span>{{ userProfileStore.displayName }}</span><span v-if="userProfileStore.profile?.email">{{ userProfileStore.profile.email }}</span>
-        <Badge :variant="emailVerifiedVariant" size="sm">{{ emailVerifiedLabel }}</Badge>
-      </div>
+      <AccountSidebar :sections="visibleSectionItems" :current="currentSection" :name="userProfileStore.displayName"
+        :email="userProfileStore.profile?.email || ''" :initial="displayInitial" @select="switchSection" />
+      <div class="mise-account-main">
+      <header class="mise-account-header">
+        <div><div class="mise-account-heading-line"><h1>{{ sectionTitle }}</h1><span v-if="currentSection === 'overview'" class="mise-account-badge">{{ t('accountConsole.mainAccount') }}</span></div><p v-if="isSettings" class="mise-account-subtitle">{{ userProfileStore.profile?.email }}</p></div>
+        <Button v-if="currentSection === 'overview'" type="button" variant="outline" size="icon" :aria-label="t('accountConsole.refresh')" :disabled="overviewRef?.loading" @click="overviewRef?.refresh()"><RefreshCw :size="18" aria-hidden="true" /></Button>
+      </header>
       <section class="mise-account-panels space-y-5">
         <Alert v-if="globalAlert" :variant="pageAlertVariant(globalAlert.level)" :class="pageAlertToneClass(globalAlert.level)">
           <AlertDescription>{{ globalAlert.message }}</AlertDescription>
         </Alert>
-          <template v-if="currentSection === 'overview'">
+          <AccountOverview v-if="currentSection === 'overview'" ref="overviewRef">
+            <template #balance-reminder><BalanceAlertCard /></template>
+            <template #commission-transfer><CommissionTransferCard @transferred="overviewRef?.refresh()" /></template>
+          <template #guest-claim><GuestClaimPanel @claimed="overviewRef?.refresh()" /></template>
             <!-- 数据一览 -->
             <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <StatCard
@@ -236,12 +222,13 @@
                 </div>
               </div>
             </div>
-          </template>
+          </AccountOverview>
 
-          <ProfilePanel v-else-if="currentSection === 'profile'" />
-          <SecurityPanel v-else-if="currentSection === 'security'" />
+          <SecurityPanel v-else-if="isSettings" />
           <OrdersPanel v-else-if="currentSection === 'orders'" />
           <WalletPanel v-else-if="currentSection === 'wallet'" />
+          <WithdrawPanel v-else-if="currentSection === 'withdrawals'" />
+          <TeamPanel v-else-if="currentSection === 'team'" />
           <AffiliatePanel v-else-if="currentSection === 'affiliate'" />
           <div v-else-if="currentSection === 'reseller' && canAccessResellerConsole" class="theme-float rounded-[22px] bg-card p-5 md:p-6">
             <h2 class="text-xl font-bold text-foreground">{{ t('resellerConsole.title') }}</h2>
@@ -254,21 +241,28 @@
           <ApiPanel v-else-if="currentSection === 'api'" />
           <OrdersPanel v-else />
       </section>
+      </div>
     </div>
   </main>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, Crown, ShoppingBag, ShieldCheck, Percent, BadgePercent } from 'lucide-vue-next'
+import { ChevronRight, Crown, ShoppingBag, ShieldCheck, Percent, BadgePercent, RefreshCw } from 'lucide-vue-next'
 import { getImageUrl } from '../utils/image'
 import { pageAlertVariant, pageAlertToneClass } from '../utils/alerts'
 import StatCard from '../components/shared/StatCard.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import ProfilePanel from './personal/ProfilePanel.vue'
+import AccountSidebar from '../components/AccountSidebar.vue'
+import CommissionTransferCard from '../components/CommissionTransferCard.vue'
+import AccountOverview from '../components/AccountOverview.vue'
+import BalanceAlertCard from '../components/wallet/BalanceAlertCard.vue'
+import GuestClaimPanel from './personal/GuestClaimPanel.vue'
+import TeamPanel from './personal/TeamPanel.vue'
+import WithdrawPanel from './personal/WithdrawPanel.vue'
 import SecurityPanel from './personal/SecurityPanel.vue'
 import OrdersPanel from './personal/OrdersPanel.vue'
 import WalletPanel from './personal/WalletPanel.vue'
@@ -280,32 +274,24 @@ import { usePersonalCenter, type PersonalSection } from '../composables/usePerso
 const { t } = useI18n()
 
 const props = withDefaults(defineProps<{ section?: PersonalSection }>(), {
-  section: 'orders',
+  section: 'overview',
 })
 
 const {
-  userProfileStore, canAccessResellerConsole, visibleSectionItems, currentSection, globalAlert,
+  userProfileStore, displayInitial, canAccessResellerConsole, visibleSectionItems, currentSection, globalAlert,
   switchSection, statusLabel, statusVariant, formatMoney, formatDate,
   emailVerifiedLabel, emailVerifiedVariant, discountText, isImagePath, levelName, exclusivePriceItems,
   visibleExclusivePriceItems, hasMoreExclusivePrices, exclusivePriceExpanded, toggleExclusivePrices,
 } = usePersonalCenter(() => props.section)
-const primaryKeys = new Set<PersonalSection>(['orders', 'wallet', 'affiliate', 'security'])
-const primarySections = computed(() => visibleSectionItems.value.filter(item => primaryKeys.has(item.key)))
-const secondarySections = computed(() => visibleSectionItems.value.filter(item => !primaryKeys.has(item.key)))
-const secondaryActive = computed(() => !primaryKeys.has(currentSection.value))
-const moreMenu = ref<HTMLDetailsElement | null>(null)
-watch(currentSection, () => { if (moreMenu.value) moreMenu.value.open = false })
+const overviewRef = ref<InstanceType<typeof AccountOverview> | null>(null)
+const isSettings = computed(() => currentSection.value === 'security' || currentSection.value === 'profile')
+const sectionTitle = computed(() => isSettings.value ? t('accountConsole.settings') : t(visibleSectionItems.value.find(item => item.key === currentSection.value)?.label || 'accountConsole.overview'))
 </script>
 
 <style scoped>
-.mise-account{min-height:70vh;padding:89px 0 64px;background:var(--ui-bg-page);color:var(--ui-text-primary)}
-.mise-account-container{max-width:1140px;margin:0 auto;padding:0 16px}.mise-account-nav{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--ui-border,#dee2e6);padding-bottom:16px;margin-bottom:18px}
-.mise-account-primary{display:flex;gap:8px;flex-wrap:wrap}.mise-account-nav button{display:flex;gap:8px;align-items:center;min-height:40px;padding:9px 15px;border:1px solid transparent;border-radius:8px;background:transparent;font-size:14px;font-weight:600;cursor:pointer;color:var(--ui-text-muted,#495057)}
-.mise-account-nav button:hover{background:var(--ui-bg-muted,#f1f3f5);color:var(--ui-text-primary)}.mise-account-nav button.active{background:#e7f5ff;color:#1864ab;border-color:#a5d8ff}.mise-account-nav button:focus-visible,.mise-account-more summary:focus-visible{outline:2px solid #1971c2;outline-offset:3px}
-.mise-account-more{position:relative;flex-shrink:0}.mise-account-more summary{display:flex;align-items:center;gap:5px;padding:10px 0;font-size:13px;cursor:pointer;color:var(--ui-text-muted);list-style:none}.mise-account-more summary::-webkit-details-marker{display:none}.mise-account-more[open] summary svg{transform:rotate(90deg)}
-.mise-account-secondary{position:absolute;right:0;top:100%;z-index:20;min-width:190px;padding:7px;background:var(--ui-bg-card,#fff);border:1px solid var(--ui-border,#dee2e6);box-shadow:0 6px 20px #00000012;border-radius:10px}.mise-account-secondary button{width:100%;text-align:left}
-.mise-account-identity{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:var(--ui-text-muted);font-size:12px;margin-bottom:28px;overflow-wrap:anywhere}.mise-account-identity>span:first-child{font-weight:700;color:var(--ui-text-primary)}
-.mise-account-panels{--ui-accent:#1971c2;--ui-accent-hover:#1864ab;--ui-accent-soft:#e7f5ff;--ui-text-on-accent:#fff;min-width:0}
-.mise-account-panels :deep([data-slot='button']){border-radius:8px}.mise-account-panels :deep(.rounded-2xl.border.bg-card){border-radius:12px!important;box-shadow:none}.mise-account-panels :deep(.theme-float){border:1px solid var(--ui-border,#dee2e6);border-radius:12px;box-shadow:none}
-@media(max-width:760px){.mise-account{padding-top:81px;padding-bottom:88px}.mise-account-nav{display:block}.mise-account-primary{gap:5px}.mise-account-nav button{padding:9px 10px;font-size:13px;gap:6px}.mise-account-more{margin-top:8px}.mise-account-more summary{justify-content:flex-end;padding:6px 0}.mise-account-secondary{position:static;display:flex;flex-wrap:wrap;box-shadow:none;margin-top:5px}.mise-account-secondary button{width:auto}.mise-account-identity{margin-bottom:22px}}
+.mise-account{min-height:72vh;padding:89px 0 60px;background:var(--ui-bg-elevated);color:var(--ui-text-primary)}
+.mise-account-container{display:grid;grid-template-columns:232px minmax(0,1fr);gap:40px;max-width:1140px;margin:0 auto;padding:0 16px}.mise-account-main{min-width:0}.mise-account-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:34px}.mise-account-heading-line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.mise-account-header h1{font-size:32px;line-height:1.25;font-weight:750;letter-spacing:-.035em}.mise-account-subtitle{margin-top:8px;font-size:14px;color:var(--ui-text-muted);overflow-wrap:anywhere}.mise-account-badge{padding:3px 9px;font-size:10px;font-weight:600;border:1px solid var(--ui-border);border-radius:14px}
+.mise-account-panels{--ui-accent:#1971c2;--ui-accent-hover:#1864ab;--ui-accent-soft:#d0ebff;--ui-text-on-accent:#fff;min-width:0}.mise-account-panels :deep([data-slot='button']){border-radius:7px}.mise-account-panels :deep(.rounded-2xl.border.bg-card){border-radius:8px!important;box-shadow:none}.mise-account-panels :deep(.theme-float){border:1px solid var(--ui-border,#dee2e6);border-radius:8px;box-shadow:none}
+@media(max-width:1000px){.mise-account-container{grid-template-columns:190px minmax(0,1fr);gap:28px}}
+@media(max-width:800px){.mise-account{padding-top:81px;padding-bottom:88px}.mise-account-container{grid-template-columns:minmax(0,1fr);gap:24px}.mise-account-header{margin-bottom:22px}.mise-account-header h1{font-size:27px}}
 </style>

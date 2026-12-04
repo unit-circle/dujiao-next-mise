@@ -15,22 +15,16 @@ import (
 
 // Inline styles and a table layout keep the code readable in email clients that
 // strip document styles. The code remains a single selectable text node.
-var verificationEmailTemplate = template.Must(template.New("verification").Parse(`<!doctype html>
-<html lang="{{.Locale}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}}</title></head>
-<body style="margin:0;padding:0;background:#f1f5f9;color:#172b4d;font-family:Arial,'Microsoft YaHei',sans-serif">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">{{.Title}} · {{.Expiry}}</div>
-<table role="presentation" style="width:100%;border-collapse:collapse"><tr><td align="center" style="padding:28px 12px">
-<table role="presentation" style="width:100%;max-width:520px;border-collapse:separate;border-spacing:0;border:1px solid #dce5ef;border-radius:16px;background:#ffffff;overflow:hidden">
-<tr><td style="padding:26px 24px 20px;border-bottom:1px solid #e8eef5"><div style="font-size:15px;font-weight:700;color:#1971c2;overflow-wrap:anywhere">{{.SiteName}}</div><h1 style="margin:14px 0 0;font-size:24px;line-height:1.4;font-weight:700;color:#172b4d">{{.Title}}</h1></td></tr>
-<tr><td style="padding:24px"><p style="margin:0 0 20px;font-size:15px;line-height:1.8;color:#4b5b73">{{.Purpose}}</p>
-<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:0"><tr><td align="center" style="padding:22px 10px;border:1px solid #a5d8ff;border-radius:12px;background:#edf7ff">
-<div style="margin-bottom:10px;font-size:12px;line-height:1.5;font-weight:700;color:#1864ab">{{.CodeLabel}}</div>
-<div data-verification-code style="font-family:Consolas,Menlo,monospace;font-size:36px;font-weight:700;line-height:1.4;letter-spacing:6px;color:#102a43;word-break:break-all;user-select:all">{{.Code}}</div>
+var verificationEmailTemplate = template.Must(template.New("verification").Parse(emailLayoutStart + `
+<p style="margin:0 0 22px;font-size:15px;line-height:1.85;color:#60717d">{{.Purpose}}</p>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="width:100%;border-collapse:separate;border-spacing:0"><tr><td align="center" style="padding:22px 10px;border:1px solid #dfe5eb;border-radius:10px;background:#f7f9fb">
+<div style="margin-bottom:10px;font-size:12px;line-height:1.5;color:#60717d">{{.CodeLabel}}</div>
+<div data-verification-code dir="ltr" style="font-family:Consolas,Menlo,monospace;font-size:36px;font-weight:700;line-height:1.45;letter-spacing:6px;color:#192b36;word-break:break-all;user-select:all">{{.Code}}</div>
 </td></tr></table>
-<p style="margin:18px 0 0;font-size:14px;line-height:1.8;font-weight:700;color:#1971c2">{{.Expiry}}</p>
-<p style="margin:12px 0 0;font-size:13px;line-height:1.8;color:#66758b">{{.Safety}}</p>
-</td></tr><tr><td style="padding:18px 24px;background:#f8fafc;border-top:1px solid #e8eef5;font-size:12px;line-height:1.8;color:#66758b;overflow-wrap:anywhere">{{.SiteName}}{{if .SiteURL}}<br>{{.SiteURL}}{{end}}</td></tr>
-</table></td></tr></table></body></html>`))
+<p style="margin:18px 0 0;font-size:13px;line-height:1.8;font-weight:700;color:#1b6593">{{.Expiry}}</p>
+<p style="margin:8px 0 0;font-size:13px;line-height:1.8;color:#60717d">{{.Instruction}}</p>
+<div style="margin-top:24px;padding-top:18px;border-top:1px solid #e5e9ed;font-size:12px;line-height:1.85;color:#60717d"><strong>{{.SafetyLabel}}</strong><br>{{.Safety}}</div>
+` + emailLayoutEnd))
 
 func verificationExpiryText(locale string, minutes int) string {
 	switch normalizeLocale(locale) {
@@ -45,29 +39,70 @@ func verificationExpiryText(locale string, minutes int) string {
 
 func buildVerifyCodeHTML(code, purpose, locale string, minutes int, brand mailbrand.Brand) (string, error) {
 	normalized := normalizeLocale(locale)
-	title, plainBody := buildVerifyCodeContent(code, purpose, normalized)
-	purposeText := strings.SplitN(plainBody, "\n\n", 2)
+	title, _ := buildVerifyCodeContent(code, purpose, normalized)
 	data := struct {
-		Locale, Title, Purpose, Code, CodeLabel, Expiry, Safety, SiteName, SiteURL string
+		emailLayoutData
+		Purpose, Code, CodeLabel, Expiry, Safety  string
+		Eyebrow, Instruction, SafetyLabel, Footer string
 	}{
-		Locale: normalized, Title: title, Code: code,
-		Expiry:   verificationExpiryText(normalized, minutes),
-		SiteName: strings.TrimSpace(brand.SiteName), SiteURL: strings.TrimSpace(brand.SiteURL),
+		emailLayoutData: newEmailLayout(normalized, title, "", brand),
+		Code:            code, Expiry: verificationExpiryText(normalized, minutes),
 	}
-	if len(purposeText) > 1 {
-		data.Purpose = purposeText[1]
-	}
+	purposeKey := strings.ToLower(strings.TrimSpace(purpose))
 	switch normalized {
 	case i18n.LocaleTW:
-		data.CodeLabel = "您的驗證碼"
+		data.Eyebrow, data.CodeLabel = "帳戶安全驗證", "您的一次性驗證碼"
+		data.Instruction = "返回驗證頁面，輸入或貼上完整驗證碼。"
+		data.SafetyLabel, data.Footer = "安全提醒", "這是您本次帳戶操作的驗證通知。"
 		data.Safety = "請勿將驗證碼告訴他人。如果不是您本人操作，請忽略這封郵件。"
+		data.Purpose = map[string]string{
+			"guest_order_claim": "您正在將此信箱的遊客訂單及可核實的待認領款項轉入已登入的帳戶。請確認由您本人發起後，再輸入下方驗證碼。",
+			"wallet_withdrawal": "您正在確認錢包提現申請。輸入驗證碼後將凍結申請金額，等待管理員審核並人工打款。",
+			"register":          "歡迎加入。請使用下方驗證碼，完成信箱驗證與帳戶註冊。",
+			"reset":             "我們收到了重設密碼的請求。請使用下方驗證碼，繼續設定新密碼。",
+			"telegram_bind":     "請使用下方驗證碼，確認將您的帳戶綁定至 Telegram。",
+			"change_email_old":  "您正在更換信箱。請先驗證目前信箱，確認這是您本人操作。",
+			"change_email_new":  "請驗證這個新信箱，以便完成信箱綁定或更換。",
+		}[purposeKey]
+		if data.Purpose == "" {
+			data.Purpose = "請使用下方驗證碼，完成本次信箱驗證。"
+		}
 	case i18n.LocaleEN:
-		data.CodeLabel = "YOUR VERIFICATION CODE"
+		data.Eyebrow, data.CodeLabel = "ACCOUNT SECURITY", "YOUR ONE-TIME CODE"
+		data.Instruction = "Return to the verification page and enter or paste the complete code."
+		data.SafetyLabel, data.Footer = "Keep your account safe", "A verification notice for your account request."
 		data.Safety = "Never share this code. If you did not request it, you can ignore this email."
+		data.Purpose = map[string]string{
+			"register":          "Welcome. Use the code below to verify your email and finish creating your account.",
+			"guest_order_claim": "You requested to claim guest orders and verified unclaimed funds for this email into your signed-in account. Only enter this code if you initiated the request.",
+			"wallet_withdrawal": "You requested a wallet withdrawal. Entering this code freezes the requested amount for administrator review and manual payout.",
+			"reset":             "We received a password reset request. Use the code below to continue setting a new password.",
+			"telegram_bind":     "Use the code below to confirm linking your account to Telegram.",
+			"change_email_old":  "You requested an email change. Verify your current email to confirm this action is yours.",
+			"change_email_new":  "Verify this new email address to finish adding or changing your account email.",
+		}[purposeKey]
+		if data.Purpose == "" {
+			data.Purpose = "Use the code below to complete this email verification."
+		}
 	default:
-		data.CodeLabel = "您的验证码"
+		data.Eyebrow, data.CodeLabel = "账户安全验证", "您的一次性验证码"
+		data.Instruction = "返回验证页面，输入或粘贴完整验证码。"
+		data.SafetyLabel, data.Footer = "安全提醒", "这是您本次账户操作的验证通知。"
 		data.Safety = "请勿将验证码告诉他人。如果不是您本人操作，请忽略这封邮件。"
+		data.Purpose = map[string]string{
+			"register":          "欢迎加入。请使用下方验证码，完成邮箱验证与账户注册。",
+			"guest_order_claim": "您正在将此邮箱的游客订单及可核实的待认领款项转入已登录的账户。请确认由您本人发起后，再输入下方验证码。",
+			"wallet_withdrawal": "您正在确认钱包提现申请。输入验证码后将冻结申请金额，等待管理员审核并人工打款。",
+			"reset":             "我们收到了重置密码的请求。请使用下方验证码，继续设置新密码。",
+			"telegram_bind":     "请使用下方验证码，确认将您的账户绑定至 Telegram。",
+			"change_email_old":  "您正在更换邮箱。请先验证当前邮箱，确认这是您本人操作。",
+			"change_email_new":  "请验证这个新邮箱，以便完成邮箱绑定或更换。",
+		}[purposeKey]
+		if data.Purpose == "" {
+			data.Purpose = "请使用下方验证码，完成本次邮箱验证。"
+		}
 	}
+	data.Badge = data.Eyebrow
 	var body bytes.Buffer
 	if err := verificationEmailTemplate.Execute(&body, data); err != nil {
 		return "", err
@@ -76,6 +111,18 @@ func buildVerifyCodeHTML(code, purpose, locale string, minutes int, brand mailbr
 }
 
 func buildAlternativeEmailMessage(from, to, subject, plainBody, htmlBody, replyTo string) (string, error) {
+	body, boundary, err := buildAlternativeEmailBody(plainBody, htmlBody)
+	if err != nil {
+		return "", err
+	}
+	var message bytes.Buffer
+	writeStandardHeaders(&message, from, to, subject, replyTo)
+	fmt.Fprintf(&message, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
+	message.Write(body)
+	return message.String(), nil
+}
+
+func buildAlternativeEmailBody(plainBody, htmlBody string) ([]byte, string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	for _, part := range []struct{ contentType, content string }{
@@ -87,22 +134,18 @@ func buildAlternativeEmailMessage(from, to, subject, plainBody, htmlBody, replyT
 		header.Set("Content-Transfer-Encoding", "quoted-printable")
 		partWriter, err := writer.CreatePart(header)
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
 		encoded := quotedprintable.NewWriter(partWriter)
 		if _, err := encoded.Write([]byte(part.content)); err != nil {
-			return "", err
+			return nil, "", err
 		}
 		if err := encoded.Close(); err != nil {
-			return "", err
+			return nil, "", err
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return "", err
+		return nil, "", err
 	}
-	var message bytes.Buffer
-	writeStandardHeaders(&message, from, to, subject, replyTo)
-	fmt.Fprintf(&message, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", writer.Boundary())
-	message.Write(body.Bytes())
-	return message.String(), nil
+	return body.Bytes(), writer.Boundary(), nil
 }

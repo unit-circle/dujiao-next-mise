@@ -454,6 +454,10 @@ func (h *AdminProductHandler) UpdateProduct(c *gin.Context) {
 
 	product, err := h.writer.Update(id, input)
 	if err != nil {
+		if errors.Is(err, productcontract.ErrProductSMSManaged) {
+			ginutil.RespondError(c, response.CodeBadRequest, "error.product_sms_managed", nil)
+			return
+		}
 		if errors.Is(err, productcontract.ErrNotFound) {
 			ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
 			return

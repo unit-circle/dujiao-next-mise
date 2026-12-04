@@ -45,6 +45,7 @@ func (r *Resolver) ResolveEmailBrand(ctx context.Context, scope mailbrand.Scope)
 	return mailbrand.Brand{
 		SiteName: strings.TrimSpace(brand.SiteName),
 		SiteURL:  strings.TrimRight(strings.TrimSpace(brand.SiteURL), "/"),
+		LogoURL:  mailbrand.SafeLogoURL(brand.SiteURL, brand.SiteLogo),
 	}, nil
 }
 
@@ -83,6 +84,7 @@ func (r *Resolver) resolveReseller(scope mailbrand.Scope) (mailbrand.Brand, erro
 		brand.SiteName = siteName
 		brand.FromName = siteName
 	}
+	brand.LogoURL = mailbrand.SafeLogoURL(brand.SiteURL, cfg.Logo)
 	if raw, ok := cfg.SupportJSON["email"].(string); ok {
 		brand.ReplyTo = normalizeReplyTo(raw)
 	}

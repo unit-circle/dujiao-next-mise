@@ -69,6 +69,15 @@ func (s *Service) SetConfig(cfg *config.EmailConfig) {
 
 // SendVerifyCode 发送邮箱验证码
 func (s *Service) SendVerifyCode(toEmail, code, purpose, locale string, brand mailbrand.Brand) error {
+	expireMinutes := 10
+	if s != nil && s.cfg != nil && s.cfg.VerifyCode.ExpireMinutes > 0 {
+		expireMinutes = s.cfg.VerifyCode.ExpireMinutes
+	}
+	return s.SendVerifyCodeWithExpiry(toEmail, code, purpose, locale, brand, expireMinutes)
+}
+
+// SendVerifyCodeWithExpiry keeps the email expiry consistent with the owning workflow.
+func (s *Service) SendVerifyCodeWithExpiry(toEmail, code, purpose, locale string, brand mailbrand.Brand, expireMinutes int) error {
 	if telegramidentity.IsPlaceholderEmail(toEmail) {
 		return nil
 	}
@@ -76,7 +85,6 @@ func (s *Service) SendVerifyCode(toEmail, code, purpose, locale string, brand ma
 	if err != nil {
 		return err
 	}
-	expireMinutes := s.cfg.VerifyCode.ExpireMinutes
 	if expireMinutes <= 0 {
 		expireMinutes = 10
 	}
@@ -96,10 +104,7 @@ func (s *Service) SendVerifyCode(toEmail, code, purpose, locale string, brand ma
 // SendOrderStatusEmail 发送订单状态通知
 func (s *Service) SendOrderStatusEmail(toEmail string, input notificationcontract.OrderStatusEmailInput, locale string) error {
 	subject, body := buildOrderStatusContent(input, locale)
-	if input.AttachmentName != "" && input.AttachmentContent != "" {
-		return s.sendEmailWithAttachment(toEmail, subject, body, input.AttachmentName, input.AttachmentContent, input.MailBrand)
-	}
-	return s.sendTextEmail(toEmail, subject, body, input.MailBrand)
+	return s.sendOrderStatusEmail(toEmail, input, locale, subject, body, nil)
 }
 
 // SendOrderStatusEmailWithTemplate 使用可配置模板发送订单状态通知
@@ -108,35 +113,14 @@ func (s *Service) SendOrderStatusEmailWithTemplate(toEmail string, input notific
 		return s.SendOrderStatusEmail(toEmail, input, locale)
 	}
 	subject, body := buildOrderStatusContentFromTemplate(input, locale, *tmplSetting)
-	if input.AttachmentName != "" && input.AttachmentContent != "" {
-		return s.sendEmailWithAttachment(toEmail, subject, body, input.AttachmentName, input.AttachmentContent, input.MailBrand)
-	}
-	return s.sendTextEmail(toEmail, subject, body, input.MailBrand)
+	return s.sendOrderStatusEmail(toEmail, input, locale, subject, body, tmplSetting)
 }
 
 func buildOrderStatusContentFromTemplate(input notificationcontract.OrderStatusEmailInput, locale string, tmplSetting settingsmessaging.OrderEmailTemplateSetting) (string, string) {
 	normalized := normalizeLocale(locale)
 
-	// 根据订单状态选择场景模板
-	var sceneTmpl settingsmessaging.OrderEmailSceneTemplate
 	status := strings.ToLower(strings.TrimSpace(input.Status))
-	switch status {
-	case constants.OrderStatusPaid:
-		sceneTmpl = tmplSetting.Templates.Paid
-	case constants.OrderStatusDelivered, constants.OrderStatusCompleted:
-		if strings.TrimSpace(input.FulfillmentInfo) != "" {
-			sceneTmpl = tmplSetting.Templates.DeliveredWithContent
-		} else {
-			sceneTmpl = tmplSetting.Templates.Delivered
-		}
-	case constants.OrderStatusRefunded:
-		sceneTmpl = tmplSetting.Templates.Refunded
-	case constants.OrderStatusPartiallyRefunded:
-		sceneTmpl = tmplSetting.Templates.PartiallyRefunded
-	default:
-		sceneTmpl = tmplSetting.Templates.Default
-	}
-
+	sceneTmpl := orderEmailScene(input, tmplSetting)
 	localeTmpl := settingsmessaging.ResolveOrderEmailLocaleTemplate(sceneTmpl, normalized)
 
 	// 翻译状态标签
@@ -202,6 +186,10 @@ func (s *Service) SendCustomEmail(toEmail, subject, body string) error {
 		body = "这是一封来自 Dujiao-Next 的 SMTP 测试邮件，说明当前配置可正常发送。"
 	}
 	return s.sendTextEmail(toEmail, subject, body)
+}
+
+func (s *Service) SendBrandedNotice(toEmail, subject, body string, brand mailbrand.Brand) error {
+	return s.sendTextEmail(toEmail, subject, body, brand)
 }
 
 func (s *Service) sendTextEmail(toEmail, subject, body string, brands ...mailbrand.Brand) error {
@@ -302,6 +290,10 @@ func buildVerifyCodeContent(code, purpose, locale string, brands ...mailbrand.Br
 		subject := "郵箱驗證碼"
 		purposeText := "郵箱驗證"
 		switch purposeKey {
+		case "guest_order_claim":
+			subject, purposeText = "遊客訂單認領驗證碼", "將此信箱的遊客訂單及可核實的待認領款項轉入您登入的帳戶"
+		case "wallet_withdrawal":
+			subject, purposeText = "錢包提現確認碼", "確認錢包提現申請並凍結申請金額"
 		case constants.VerifyPurposeRegister:
 			subject = "註冊驗證碼"
 			purposeText = "註冊"
@@ -321,6 +313,10 @@ func buildVerifyCodeContent(code, purpose, locale string, brands ...mailbrand.Br
 		subject := "Email Verification Code"
 		purposeText := "email verification"
 		switch purposeKey {
+		case "guest_order_claim":
+			subject, purposeText = "Guest order claim code", "claiming this email's guest orders and verified unclaimed funds into your signed-in account"
+		case "wallet_withdrawal":
+			subject, purposeText = "Wallet withdrawal confirmation", "confirming a withdrawal and freezing the requested amount"
 		case constants.VerifyPurposeRegister:
 			subject = "Registration Code"
 			purposeText = "registration"
@@ -340,6 +336,10 @@ func buildVerifyCodeContent(code, purpose, locale string, brands ...mailbrand.Br
 		subject := "邮箱验证码"
 		purposeText := "邮箱验证"
 		switch purposeKey {
+		case "guest_order_claim":
+			subject, purposeText = "游客订单认领验证码", "将此邮箱的游客订单及可核实的待认领款项转入您登录的账户"
+		case "wallet_withdrawal":
+			subject, purposeText = "钱包提现确认码", "确认钱包提现申请并冻结申请金额"
 		case constants.VerifyPurposeRegister:
 			subject = "注册验证码"
 			purposeText = "注册"
@@ -420,9 +420,11 @@ func buildOrderStatusContent(input notificationcontract.OrderStatusEmailInput, l
 	case constants.OrderStatusDelivered, constants.OrderStatusCompleted:
 		if payload != "" {
 			body := i18n.Sprintf(normalized, "email.order_status.body_delivered", input.OrderNo, statusLabel, amount, currency, payload, siteName, siteURL)
+			body = appendDefaultOrderInstructions(input, body)
 			return subject, appendGuestTip(normalized, input, appendFulfillmentAttachmentTip(normalized, input, body))
 		}
 		body := i18n.Sprintf(normalized, "email.order_status.body_delivered_simple", input.OrderNo, statusLabel, amount, currency, siteName, siteURL)
+		body = appendDefaultOrderInstructions(input, body)
 		return subject, appendGuestTip(normalized, input, appendFulfillmentAttachmentTip(normalized, input, body))
 	case constants.OrderStatusPaid:
 		body := i18n.Sprintf(normalized, "email.order_status.body_paid", input.OrderNo, statusLabel, amount, currency, siteName, siteURL)

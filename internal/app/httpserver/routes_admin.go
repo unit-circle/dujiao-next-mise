@@ -5,7 +5,10 @@ import (
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
 	adminapitokenbootstrap "github.com/dujiao-next/internal/bootstrap/adminapitoken"
 	affiliatebootstrap "github.com/dujiao-next/internal/bootstrap/affiliate"
+	aftersalesbootstrap "github.com/dujiao-next/internal/bootstrap/aftersales"
 	settingsbootstrap "github.com/dujiao-next/internal/bootstrap/settingshttp"
+	smsreceivebootstrap "github.com/dujiao-next/internal/bootstrap/smsreceive"
+	walletwithdrawbootstrap "github.com/dujiao-next/internal/bootstrap/walletwithdraw"
 	"github.com/dujiao-next/internal/config"
 	adproxytransport "github.com/dujiao-next/internal/modules/adproxy/transport/http"
 	affiliatetransport "github.com/dujiao-next/internal/modules/affiliate/transport/http"
@@ -40,6 +43,7 @@ import (
 	broadcasthttp "github.com/dujiao-next/internal/modules/telegram/broadcast/transport/http"
 	uploadtransport "github.com/dujiao-next/internal/modules/upload/transport/http"
 	wallettransport "github.com/dujiao-next/internal/modules/wallet/transport/http"
+	walletwithdrawhttp "github.com/dujiao-next/internal/modules/wallet/withdrawal/transport/http"
 	"github.com/dujiao-next/internal/platform/http/response"
 	systemtransport "github.com/dujiao-next/internal/platform/http/system"
 
@@ -182,6 +186,10 @@ func registerAdminRoutes(
 	// 用户管理
 	adminusertransport.RegisterAdminRoutes(authorized, adminUserHandler)
 	wallettransport.RegisterAdminRoutes(paymentProtected, adminWalletHandler)
+	walletwithdrawhttp.RegisterAdminRoutes(paymentProtected, walletwithdrawhttp.New(walletwithdrawbootstrap.NewService(c)))
+	walletwithdrawbootstrap.RegisterPolicyRoutes(paymentProtected, c)
+	smsreceivebootstrap.RegisterAdmin(admin, c)
+	aftersalesbootstrap.RegisterAdmin(admin, c)
 	adminauthtransport.RegisterAdminUser2FARoutes(authorized, adminUser2FAHandler)
 
 	// API 凭证审核管理

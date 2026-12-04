@@ -348,7 +348,13 @@ func (h *User2FAHandler) VerifyUser2FA(c *gin.Context) {
 			return
 		}
 	} else {
-		loginRes, err = h.auth.CompleteLoginAfter2FA(c.Request.Context(), claims.UserID, claims.RememberMe)
+		if sourced, ok := h.auth.(interface {
+			CompleteLoginAfter2FAForSource(context.Context, uint, bool, string) (*AuthLoginResult, error)
+		}); ok {
+			loginRes, err = sourced.CompleteLoginAfter2FAForSource(c.Request.Context(), claims.UserID, claims.RememberMe, resolvedChallengeLoginSource(claims))
+		} else {
+			loginRes, err = h.auth.CompleteLoginAfter2FA(c.Request.Context(), claims.UserID, claims.RememberMe)
+		}
 	}
 	if err != nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.login_failed", err)

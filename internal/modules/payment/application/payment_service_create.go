@@ -102,6 +102,21 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 			return orderapp.ErrOrderStatusInvalid
 		}
 
+		if lockedOrder.AccountTeamID > 0 {
+			if input.ChannelID != 0 {
+				return walletcontract.ErrOnlyPaymentRequired
+			}
+			input.UseBalance = true
+			walletOnly = true
+
+			teams, teamErr := orderapp.TeamOrders(tx)
+			if teamErr != nil {
+				return teamErr
+			}
+			if teamErr = teams.AuthorizePayment(lockedOrder.ID, lockedOrder.UserID); teamErr != nil {
+				return teamErr
+			}
+		}
 		paymentRepo := tx.Payments()
 		channelRepo := tx.PaymentChannels()
 		if input.ChannelID != 0 {

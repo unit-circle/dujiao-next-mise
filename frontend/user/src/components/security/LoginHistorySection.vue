@@ -1,9 +1,5 @@
 <template>
-  <div class="rounded-2xl border bg-card p-7 shadow-sm">
-    <div class="mb-4 flex items-center justify-between">
-      <h3 class="text-lg font-bold text-foreground">{{ t('personalCenter.security.loginLogsTitle') }}</h3>
-      <span class="text-xs text-muted-foreground">{{ t('personalCenter.security.loginLogsTip') }}</span>
-    </div>
+  <SecuritySectionCard section="history" :title="t('personalCenter.security.loginLogsTitle')" :description="t('personalCenter.security.loginLogsTip')" :icon="History">
     <div v-if="loading" class="rounded-xl border px-4 py-6 text-center text-sm text-muted-foreground">
       {{ t('personalCenter.security.loginLogsLoading') }}
     </div>
@@ -34,11 +30,13 @@
         </TableBody>
       </Table>
     </div>
-  </div>
+  </SecuritySectionCard>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { History } from 'lucide-vue-next'
+import SecuritySectionCard from './SecuritySectionCard.vue'
 import type { UserLoginLogItem } from '../../api/types'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'

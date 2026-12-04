@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,74 @@ import (
 	"github.com/dujiao-next/internal/i18n"
 	"github.com/dujiao-next/internal/shared/mailbrand"
 )
+
+func TestVerificationHTMLBrandForEveryPurposeAndLocale(t *testing.T) {
+	purposes := []string{constants.VerifyPurposeRegister, constants.VerifyPurposeReset, constants.VerifyPurposeTelegramBind, constants.VerifyPurposeChangeEmailOld, constants.VerifyPurposeChangeEmailNew, "guest_order_claim", "wallet_withdrawal"}
+	for _, locale := range []string{i18n.LocaleZH, i18n.LocaleTW, i18n.LocaleEN} {
+		for _, purpose := range purposes {
+			t.Run(locale+"/"+purpose, func(t *testing.T) {
+				brand := mailbrand.Brand{SiteName: "Example & Shop", SiteURL: "https://shop.example.test", LogoURL: "/uploads/logo.png"}
+				html, err := buildVerifyCodeHTML("012345", purpose, locale, 7, brand)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range []string{`data-shop-logo src="https://shop.example.test/uploads/logo.png"`, `alt="Example &amp; Shop"`, `lang="` + locale + `"`, verificationExpiryText(locale, 7), "@media(max-width:480px)", "max-width:560px"} {
+					if !strings.Contains(html, want) {
+						t.Errorf("missing %q", want)
+					}
+				}
+				if strings.Count(html, ">012345</div>") != 1 || strings.Contains(html, "0 1 2 3 4 5") {
+					t.Fatal("the verification code must remain one complete, selectable text node")
+				}
+			})
+		}
+		oldHTML, _ := buildVerifyCodeHTML("012345", constants.VerifyPurposeChangeEmailOld, locale, 7, mailbrand.Brand{})
+		newHTML, _ := buildVerifyCodeHTML("012345", constants.VerifyPurposeChangeEmailNew, locale, 7, mailbrand.Brand{})
+		if oldHTML == newHTML {
+			t.Fatalf("%s email-change purposes must remain distinguishable", locale)
+		}
+	}
+}
+
+func TestVerificationHTMLRejectsUnsafeLogoAtRenderBoundary(t *testing.T) {
+	for _, logo := range []string{"https://other.example.test/logo.png", "javascript:alert(1)", "data:image/png;base64,AAAA", "/logo.svg", `/logo.png" onerror="alert(1)`} {
+		html, err := buildVerifyCodeHTML("012345", constants.VerifyPurposeRegister, i18n.LocaleZH, 7, mailbrand.Brand{SiteName: "Example Shop", SiteURL: "https://shop.example.test", LogoURL: logo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(html, "<img") || strings.Contains(html, "#ZgotmplZ") {
+			t.Fatalf("unsafe or unsupported logo was rendered: %q", logo)
+		}
+		if !strings.Contains(html, "Example Shop") {
+			t.Fatal("textual brand must survive an unavailable logo")
+		}
+	}
+}
+
+// Optional local preview only: no SMTP, API calls, or image retrieval occurs.
+func TestVerificationEmailPreview(t *testing.T) {
+	destination := os.Getenv("MISE_EMAIL_PREVIEW")
+	if destination == "" {
+		t.Skip("set MISE_EMAIL_PREVIEW to render a local synthetic preview")
+	}
+	value := func(key, fallback string) string {
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		return fallback
+	}
+	brand := mailbrand.Brand{SiteName: value("MISE_EMAIL_PREVIEW_NAME", "Example Shop"), SiteURL: value("MISE_EMAIL_PREVIEW_SITE", "https://shop.example.test"), LogoURL: value("MISE_EMAIL_PREVIEW_LOGO", "/uploads/logo.png")}
+	html, err := buildVerifyCodeHTML("012345", constants.VerifyPurposeRegister, i18n.LocaleZH, 10, brand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte(html), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestVerificationHTMLPurposeExpiryAndEscaping(t *testing.T) {
 	for _, tc := range []struct{ locale, purpose, title, expiry string }{
@@ -131,7 +201,9 @@ func TestSendVerifyCodeUsesConfiguredExpiryAndAlternativeParts(t *testing.T) {
 		Enabled: true, Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
 		From: "mailer@example.test", VerifyCode: config.VerifyCodeConfig{ExpireMinutes: 7},
 	})
-	if err := service.SendVerifyCode("buyer@example.test", "012345", constants.VerifyPurposeRegister, i18n.LocaleZH, mailbrand.Brand{SiteName: "测试商店"}); err != nil {
+	if err := service.SendVerifyCode("buyer@example.test", "012345", constants.VerifyPurposeRegister, i18n.LocaleZH, mailbrand.Brand{
+		SiteName: "测试商店", SiteURL: "https://shop.example.test", LogoURL: "/uploads/logo.png",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -160,6 +232,12 @@ func TestSendVerifyCodeUsesConfiguredExpiryAndAlternativeParts(t *testing.T) {
 				if !strings.Contains(string(body), want) {
 					t.Errorf("SMTP delivery lost %q", want)
 				}
+			}
+			if strings.HasPrefix(part.Header.Get("Content-Type"), "text/html") && !strings.Contains(string(body), `data-shop-logo src="https://shop.example.test/uploads/logo.png"`) {
+				t.Error("HTML logo was lost on the real SMTP delivery path")
+			}
+			if strings.HasPrefix(part.Header.Get("Content-Type"), "text/plain") && strings.Contains(string(body), "<img") {
+				t.Error("plain-text fallback must not contain HTML markup")
 			}
 		}
 	case <-time.After(5 * time.Second):

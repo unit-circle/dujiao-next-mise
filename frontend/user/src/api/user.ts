@@ -12,7 +12,9 @@ import { GOOGLE_REDIRECT_API_PATHS } from '../utils/googleRedirect'
 
 export const userProfileAPI = {
     current: () => userApi.get('/me'),
-    revokeOtherSessions: () => userApi.post('/me/sessions/revoke-others', {}, { silentBusinessError: true }),
+    revokeOtherSessions: (token?: string) => userApi.post('/me/sessions/revoke-others', {}, {
+        silentBusinessError: true, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    }),
     productPrices: () => userApi.get('/me/product-prices'),
     loginLogs: (params?: any) => userApi.get('/me/login-logs', { params }),
     updateProfile: (data: UpdateUserProfilePayload) => userApi.put('/me/profile', data),

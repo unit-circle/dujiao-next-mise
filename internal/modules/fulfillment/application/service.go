@@ -82,9 +82,32 @@ type CreateManualInput struct {
 	DeliveredAt  *time.Time
 }
 
+// CreateSystemInput 描述由内部业务生成的交付内容，不接受管理员身份。
+type CreateSystemInput struct {
+	OrderID      uint
+	Payload      string
+	DeliveryData jsonmap.JSON
+	DeliveredAt  *time.Time
+}
+
 // CreateManual 创建人工交付
 func (s *Service) CreateManual(input CreateManualInput) (*fulfillmentdomain.Fulfillment, error) {
 	if input.OrderID == 0 || input.AdminID == 0 {
+		return nil, ErrFulfillmentInvalid
+	}
+	return s.createDelivery(CreateSystemInput{
+		OrderID: input.OrderID, Payload: input.Payload, DeliveryData: input.DeliveryData, DeliveredAt: input.DeliveredAt,
+	}, &input.AdminID, constants.FulfillmentTypeManual)
+}
+
+// CreateSystem 只供内部业务调用，复用交付的订单锁、状态复核和通知流程。
+// 不为自动交付伪造管理员；此方法不暴露 HTTP 路由。
+func (s *Service) CreateSystem(input CreateSystemInput) (*fulfillmentdomain.Fulfillment, error) {
+	return s.createDelivery(input, nil, constants.FulfillmentTypeAuto)
+}
+
+func (s *Service) createDelivery(input CreateSystemInput, deliveredBy *uint, ftype string) (*fulfillmentdomain.Fulfillment, error) {
+	if input.OrderID == 0 {
 		return nil, ErrFulfillmentInvalid
 	}
 	payload := strings.TrimSpace(input.Payload)
@@ -95,7 +118,6 @@ func (s *Service) CreateManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 	if payload == "" {
 		payload = buildManualDeliveryPayload(deliveryData)
 	}
-	ftype := constants.FulfillmentTypeManual
 
 	order, err := s.orderStore.GetByID(input.OrderID)
 	if err != nil {
@@ -139,7 +161,7 @@ func (s *Service) CreateManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 			Status:        constants.FulfillmentStatusDelivered,
 			Payload:       payload,
 			LogisticsJSON: deliveryData,
-			DeliveredBy:   &input.AdminID,
+			DeliveredBy:   deliveredBy,
 			DeliveredAt:   deliveredAt,
 			CreatedAt:     now,
 			UpdatedAt:     now,
@@ -211,7 +233,7 @@ func (s *Service) CreateManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 		notifyOrderID = *order.ParentID
 	}
 	go s.NotifyBotOrderFulfilled(order.UserID, notifyOrderID)
-	// B 侧：人工交付完成后触发下游回调
+	// B 侧：交付完成后触发下游回调
 	if s.downstreamCallbackSvc != nil {
 		s.downstreamCallbackSvc.EnqueueCallback(input.OrderID)
 	}

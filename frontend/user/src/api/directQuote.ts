@@ -22,7 +22,7 @@ export const directQuoteAPI = {
     params: { sku_code: skuCode || undefined, upgrade_tier: upgradeTier || undefined },
     silentBusinessError: true,
   }),
-  create: (input: { sku_code?: string; upgrade_tier?: string; inputs: Record<string, string>; consent: boolean }) =>
+  create: (input: { account_team_id?: number; sku_code?: string; upgrade_tier?: string; inputs: Record<string, string>; consent: boolean }) =>
     userApi.post('/direct-quotes', input, { silentBusinessError: true }),
   status: (ticket: string) => userApi.get(`/direct-quotes/${encodeURIComponent(ticket)}`, { silentBusinessError: true }),
   order: (ticket: string) => userApi.post(`/direct-quotes/${encodeURIComponent(ticket)}/order`, {}, { silentBusinessError: true }),

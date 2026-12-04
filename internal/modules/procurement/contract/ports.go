@@ -19,6 +19,12 @@ type Repository interface {
 	ListByConnectionAndTimeRange(connectionID uint, start, end time.Time) ([]procurementdomain.Order, error)
 }
 
+type SupplierRefundRepository interface {
+	// ClaimSupplierRefund atomically permits at most one outbound mutation.
+	ClaimSupplierRefund(order *procurementdomain.Order, requestKey string, now time.Time) (bool, error)
+	SaveSupplierRefund(id uint, detail *SupplierRefundOrder, now time.Time) error
+}
+
 type OrderRepository interface {
 	GetByID(id uint) (*procurementdomain.LocalOrder, error)
 	GetByIDs(ids []uint) ([]procurementdomain.LocalOrder, error)

@@ -10,7 +10,8 @@ import {
   cartItemPurchaseMin as itemPurchaseMin,
 } from '../utils/cartStock'
 import { getImageUrl } from '../utils/image'
-import { useLocalized } from './useProduct'
+import { normalizeStockTotal, availableStockFromQuantity } from '../utils/publicStock'
+import { useLocalized, useProductLabels } from './useProduct'
 import { toast } from './useToast'
 
 /**
@@ -23,21 +24,47 @@ export function useCart() {
   const { t } = useI18n()
 
   const { getLocalizedText, siteCurrency, formatPrice } = useLocalized()
+  const { resolveWholesalePriceAmount } = useProductLabels()
   const totalCurrency = computed(() => siteCurrency.value || 'CNY')
 
   const cartItems = computed(() => cartStore.items)
   const totalItems = computed(() => cartStore.totalItems)
   const quantityWarnings = ref<Record<string, string>>({})
 
-  const totalAmount = computed(() => {
-    const totalCents = cartItems.value.reduce((sum, item) => {
-      const amountCents = amountToCents(item.priceAmount)
+  const cartProductQuantities = computed(() => {
+    const quantities = new Map<number, number>()
+    for (const item of cartItems.value) {
+      const productId = Number(item.productId || 0)
       const qty = parseInteger(item.quantity)
-      if (amountCents === null || qty === null) return sum
-      return sum + amountCents * qty
-    }, 0)
-    return centsToAmount(totalCents)
+      if (!Number.isFinite(productId) || productId <= 0 || qty === null || qty <= 0) continue
+      quantities.set(productId, (quantities.get(productId) || 0) + qty)
+    }
+    return quantities
   })
+
+  // 只估算基础价/批发价，不回写购物车原价；活动、会员和优惠券以结算预览为准。
+  const itemUnitPriceCents = (item: CartItem) => {
+    const baseCents = amountToCents(item.priceAmount)
+    const qty = parseInteger(item.quantity)
+    if (baseCents === null || appStore.isResellerTenant || qty === null || qty <= 0) return baseCents
+    const productQuantity = cartProductQuantities.value.get(Number(item.productId || 0)) || qty
+    const wholesaleCents = amountToCents(resolveWholesalePriceAmount(
+      item, item.priceAmount, productQuantity, item.skuId, item.skuCode, qty,
+    ))
+    return wholesaleCents ?? baseCents
+  }
+
+  const itemSubtotalCents = (item: CartItem) => {
+    const unitCents = itemUnitPriceCents(item)
+    const qty = parseInteger(item.quantity)
+    if (unitCents === null || qty === null) return null
+    const subtotal = unitCents * qty
+    return Number.isSafeInteger(subtotal) ? subtotal : null
+  }
+
+  const totalAmount = computed(() => centsToAmount(cartItems.value.reduce(
+    (sum, item) => sum + (itemSubtotalCents(item) ?? 0), 0,
+  )))
 
   const removeWithUndo = (item: CartItem) => {
     const removedItem = { ...item }
@@ -53,13 +80,14 @@ export function useCart() {
     })
   }
 
+  const itemUnitPrice = (item: CartItem) => {
+    const cents = itemUnitPriceCents(item)
+    return formatPrice(cents === null ? '-' : centsToAmount(cents), totalCurrency.value)
+  }
+
   const itemSubtotal = (item: CartItem) => {
-    const amountCents = amountToCents(item.priceAmount)
-    const qty = parseInteger(item.quantity)
-    if (amountCents === null || qty === null) {
-      return formatPrice('-', totalCurrency.value)
-    }
-    return formatPrice(centsToAmount(amountCents * qty), totalCurrency.value)
+    const cents = itemSubtotalCents(item)
+    return formatPrice(cents === null ? '-' : centsToAmount(cents), totalCurrency.value)
   }
 
   const updateQty = (item: CartItem, qty: number) => {
@@ -115,20 +143,6 @@ export function useCart() {
     return getImageUrl(rawImage)
   }
 
-  const normalizeStockNumber = (value: unknown) => {
-    const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) return 0
-    return Math.max(Math.floor(numberValue), 0)
-  }
-
-  const normalizeManualStockTotal = (value: unknown) => {
-    const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) return 0
-    const integerValue = Math.floor(numberValue)
-    if (integerValue === -1) return -1
-    return Math.max(integerValue, 0)
-  }
-
   const hasItemStockSnapshot = (item: CartItem) => Boolean(String(item.skuStockSnapshotAt || '').trim())
 
   const shouldEnforceItemStock = (item: CartItem) => {
@@ -137,7 +151,7 @@ export function useCart() {
     if (item.fulfillmentType === 'upstream') return true
     if (item.fulfillmentType !== 'manual') return false
     if (!hasItemStockSnapshot(item)) return false
-    const total = normalizeManualStockTotal(item.skuManualStockTotal)
+    const total = normalizeStockTotal(item.skuManualStockTotal)
     if (total === -1) return false
     if (item.skuStockEnforced === true) return true
     if (item.skuStockEnforced === false) return false
@@ -150,14 +164,12 @@ export function useCart() {
     }
     if (!shouldEnforceItemStock(item)) return null
     if (item.fulfillmentType === 'upstream') {
-      const upstreamStock = Number(item.skuUpstreamStock ?? 0)
-      if (upstreamStock === -1) return null
-      return Math.max(upstreamStock, 0)
+      return availableStockFromQuantity(item.skuUpstreamStock)
     }
     if (item.fulfillmentType === 'auto') {
-      return normalizeStockNumber(item.skuAutoStockAvailable)
+      return availableStockFromQuantity(item.skuAutoStockAvailable)
     }
-    const total = normalizeManualStockTotal(item.skuManualStockTotal)
+    const total = normalizeStockTotal(item.skuManualStockTotal)
     if (total === -1) return null
     return total
   }
@@ -202,6 +214,7 @@ export function useCart() {
     cartItemKey,
     cartItemImage,
     itemSkuDisplay,
+    itemUnitPrice,
     itemSubtotal,
     itemStockHint,
     quantityWarning,

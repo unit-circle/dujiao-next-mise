@@ -1,3 +1,4 @@
+import { isSmsProduct } from '../utils/smsCapacity'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '../stores/app'
@@ -69,6 +70,7 @@ export function useProductLabels() {
   }
 
   const getStockStatusLabel = (product: any) => {
+    if (isSmsProduct(product)) return t('smsReceive.capacityLive')
     const status = product?.stock_status || ''
     if (status === 'unlimited') return t('products.stockStatus.unlimited')
     if (status === 'out_of_stock') return t('products.stockStatus.outOfStock')

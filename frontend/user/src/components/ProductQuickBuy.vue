@@ -91,8 +91,8 @@
                 </h3>
 
                 <div class="mt-1.5 flex flex-wrap items-center gap-1">
-                  <Badge :variant="product.fulfillment_type === 'auto' ? 'info' : 'neutral'" size="xs">
-                    {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+                  <Badge :variant="displayFulfillmentType(product) === 'auto' ? 'info' : 'neutral'" size="xs">
+                    {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
                   </Badge>
                   <Badge :variant="getStockBadgeVariant(product.stock_status)" size="xs">
                     {{ getStockStatusLabel(product) }}
@@ -328,6 +328,8 @@
 
 
 <script setup lang="ts">
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -338,7 +340,7 @@ import { useUserAuthStore } from '../stores/userAuth'
 import { useUserProfileStore } from '../stores/userProfile'
 import { getFirstImageUrl, getImageUrl } from '../utils/image'
 import { normalizeSkuId, buildSkuDisplayText } from '../utils/sku'
-import { resolveSkuAvailableStock, resolveSkuStockDisplay, type PublicStockDisplay } from '../utils/publicStock'
+import { normalizeStockTotal, resolveSkuAvailableStock, resolveSkuStockDisplay, type PublicStockDisplay } from '../utils/publicStock'
 import { useLocalized, useProductLabels } from '../composables/useProduct'
 import { toast } from '../composables/useToast'
 import { X, Image as ImageIcon, Tag, Minus, Plus, ShoppingCart } from 'lucide-vue-next'
@@ -534,14 +536,6 @@ const normalizeStockNumber = (value: unknown) => {
   return Math.max(Math.floor(n), 0)
 }
 
-const normalizeManualStockTotal = (value: unknown) => {
-  const n = Number(value)
-  if (!Number.isFinite(n)) return 0
-  const i = Math.floor(n)
-  if (i === -1) return -1
-  return Math.max(i, 0)
-}
-
 const normalizeOptionalLimitNumber = (value: unknown) => {
   const n = Number(value)
   if (!Number.isFinite(n)) return null
@@ -561,7 +555,7 @@ const shouldEnforceSkuStock = (sku: any) => {
   if (props.product?.fulfillment_type === 'auto') return true
   if (props.product?.fulfillment_type === 'upstream') return true
   if (props.product?.fulfillment_type !== 'manual') return false
-  const total = normalizeManualStockTotal(sku?.manual_stock_total)
+  const total = normalizeStockTotal(sku?.manual_stock_total)
   return total !== -1
 }
 
@@ -758,11 +752,11 @@ const handleAddToCart = () => {
     skuId: normalizeSkuId(sku?.id),
     skuCode: String(sku?.sku_code || ''),
     skuSpecValues: (sku?.spec_values && typeof sku.spec_values === 'object') ? sku.spec_values : undefined,
-    skuManualStockTotal: normalizeManualStockTotal(sku?.manual_stock_total),
+    skuManualStockTotal: normalizeStockTotal(sku?.manual_stock_total),
     skuManualStockLocked: normalizeStockNumber(sku?.manual_stock_locked),
     skuManualStockSold: normalizeStockNumber(sku?.manual_stock_sold),
-    skuAutoStockAvailable: normalizeStockNumber(sku?.auto_stock_available),
-    skuUpstreamStock: normalizeManualStockTotal(sku?.upstream_stock),
+    skuAutoStockAvailable: normalizeStockTotal(sku?.auto_stock_available),
+    skuUpstreamStock: normalizeStockTotal(sku?.upstream_stock),
     skuStockStatus: String(sku?.stock_status || ''),
     skuStockDisplayMode: String(sku?.stock_display_mode || props.product?.stock_display_mode || ''),
     skuStockDisplay: String(sku?.stock_display || ''),
@@ -812,11 +806,11 @@ const handleBuyNow = () => {
     skuId: normalizeSkuId(sku?.id),
     skuCode: String(sku?.sku_code || ''),
     skuSpecValues: (sku?.spec_values && typeof sku.spec_values === 'object') ? sku.spec_values : undefined,
-    skuManualStockTotal: normalizeManualStockTotal(sku?.manual_stock_total),
+    skuManualStockTotal: normalizeStockTotal(sku?.manual_stock_total),
     skuManualStockLocked: normalizeStockNumber(sku?.manual_stock_locked),
     skuManualStockSold: normalizeStockNumber(sku?.manual_stock_sold),
-    skuAutoStockAvailable: normalizeStockNumber(sku?.auto_stock_available),
-    skuUpstreamStock: normalizeManualStockTotal(sku?.upstream_stock),
+    skuAutoStockAvailable: normalizeStockTotal(sku?.auto_stock_available),
+    skuUpstreamStock: normalizeStockTotal(sku?.upstream_stock),
     skuStockStatus: String(sku?.stock_status || ''),
     skuStockDisplayMode: String(sku?.stock_display_mode || props.product?.stock_display_mode || ''),
     skuStockDisplay: String(sku?.stock_display || ''),

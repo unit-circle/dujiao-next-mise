@@ -41,7 +41,7 @@
                       {{ t('orderDetail.itemSkuLabel') }}：{{ orderItemSkuText(item) }}
                     </div>
                     <div class="mt-0.5 text-xs text-muted-foreground">
-                      {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type) }}
+                      {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type, item) }}
                     </div>
                     <div v-if="item.tags && item.tags.length" class="mt-2 flex flex-wrap gap-1.5">
                       <Badge v-for="(tag, index) in item.tags" :key="index" variant="neutral" size="sm" class="rounded-[6px]">
@@ -255,7 +255,7 @@
                 {{ t('orderDetail.itemSkuLabel') }}：{{ orderItemSkuText(item) }}
               </div>
               <div class="mt-0.5 text-xs text-muted-foreground">
-                {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type) }}
+                {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type, item) }}
               </div>
               <div v-if="item.tags && item.tags.length" class="mt-2 flex flex-wrap gap-1.5">
                 <Badge v-for="(tag, index) in item.tags" :key="index" variant="neutral" size="sm" class="rounded-[6px]">
@@ -412,7 +412,7 @@ withDefaults(defineProps<{
   showWalletFields?: boolean
   statusLabel: (status: string) => string
   statusVariant: (status: string) => BadgeVariants['variant']
-  fulfillmentTypeLabelText: (type: string) => string
+  fulfillmentTypeLabelText: (type: string, item?: unknown) => string
   fulfillmentStatusLabelText: (status: string) => string
   formatDate: (raw?: string) => string
   getLocalizedText: (jsonData: any) => string

@@ -15,18 +15,17 @@ export type PublicStockDisplay =
   | { kind: 'range'; min: number; max: number }
   | { kind: 'range_plus'; min: number }
 
-const normalizeStockNumber = (value: unknown) => {
+// The public API uses -1 for unlimited stock, including upstream products shown as auto.
+export const normalizeStockTotal = (value: unknown): number => {
   const numberValue = Number(value)
   if (!Number.isFinite(numberValue)) return 0
+  if (numberValue === -1) return -1
   return Math.max(Math.floor(numberValue), 0)
 }
 
-const normalizeManualStockTotal = (value: unknown) => {
-  const numberValue = Number(value)
-  if (!Number.isFinite(numberValue)) return 0
-  const integerValue = Math.floor(numberValue)
-  if (integerValue === -1) return -1
-  return Math.max(integerValue, 0)
+export const availableStockFromQuantity = (value: unknown): number | null => {
+  const quantity = normalizeStockTotal(value)
+  return quantity === -1 ? null : quantity
 }
 
 const normalizeStockStatus = (value: unknown, fallbackQuantity: number | null) => {
@@ -59,18 +58,12 @@ export const resolveSkuAvailableStock = (product: any, sku: any): number | null 
     return null
   }
   if (product?.fulfillment_type === 'upstream') {
-    const upstreamStock = Number(sku?.upstream_stock ?? 0)
-    if (upstreamStock === -1) return null
-    return Math.max(Math.floor(upstreamStock), 0)
+    return availableStockFromQuantity(sku?.upstream_stock)
   }
   if (product?.fulfillment_type === 'auto') {
-    const autoStock = Number(sku?.auto_stock_available ?? 0)
-    if (autoStock < 0) return null
-    return normalizeStockNumber(autoStock)
+    return availableStockFromQuantity(sku?.auto_stock_available)
   }
-  const total = normalizeManualStockTotal(sku?.manual_stock_total)
-  if (total === -1) return null
-  return total
+  return availableStockFromQuantity(sku?.manual_stock_total)
 }
 
 export const resolveSkuStockDisplay = (product: any, sku: any): PublicStockDisplay => {

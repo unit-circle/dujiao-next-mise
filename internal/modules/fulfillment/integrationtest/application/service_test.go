@@ -170,7 +170,7 @@ func (s refundBeforeTxStore) WithinTransaction(fn func(ordercontract.Transaction
 }
 
 func TestFulfillmentRejectedWhenRefundCommitsBeforeDeliveryTransaction(t *testing.T) {
-	for _, mode := range []string{"auto", "manual"} {
+	for _, mode := range []string{"auto", "manual", "system"} {
 		t.Run(mode, func(t *testing.T) {
 			db := setupFulfillmentServiceTestDB(t)
 			now := time.Now()
@@ -206,6 +206,8 @@ func TestFulfillmentRejectedWhenRefundCommitsBeforeDeliveryTransaction(t *testin
 			var err error
 			if mode == "auto" {
 				_, err = svc.CreateAuto(order.ID)
+			} else if mode == "system" {
+				_, err = svc.CreateSystem(CreateSystemInput{OrderID: order.ID, Payload: "system content"})
 			} else {
 				_, err = svc.CreateManual(CreateManualInput{OrderID: order.ID, AdminID: 1, Payload: "manual content"})
 			}

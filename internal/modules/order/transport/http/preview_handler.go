@@ -3,9 +3,11 @@ package orderhttp
 import (
 	"errors"
 	"fmt"
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	"strconv"
 
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
 
 	"github.com/dujiao-next/internal/i18n"
 	captchahttp "github.com/dujiao-next/internal/modules/captcha/transport/http"
@@ -86,6 +88,7 @@ type OrderItemRequest struct {
 
 // CreateOrderRequest 用户订单预览/创建请求体（preview 使用）。
 type CreateOrderRequest struct {
+	AccountTeamID       uint                    `json:"account_team_id"`
 	Items               []OrderItemRequest      `json:"items" binding:"required"`
 	CouponCode          string                  `json:"coupon_code"`
 	AffiliateCode       string                  `json:"affiliate_code"`
@@ -115,6 +118,7 @@ type CreateOrderItem struct {
 
 // CreateOrderInput 用户订单预览输入。
 type CreateOrderInput struct {
+	AccountTeamID       uint
 	UserID              uint
 	Tenant              resellermodule.TenantContext
 	Items               []CreateOrderItem
@@ -308,6 +312,17 @@ func respondGuestOrderPreviewError(c *gin.Context, err error) {
 }
 
 func respondUserOrderCreateError(c *gin.Context, err error) {
+	for _, rule := range []mappedError{
+		{target: teamcontract.ErrForbidden, code: response.CodeForbidden, key: "error.account_team_forbidden"},
+		{target: teamcontract.ErrLimitExceeded, code: response.CodeBadRequest, key: "error.account_team_limit_exceeded"},
+		{target: teamcontract.ErrConflict, code: response.CodeBadRequest, key: "error.account_team_conflict"},
+	} {
+		if errors.Is(err, rule.target) {
+			ginutil.RespondError(c, rule.code, rule.key, nil)
+			return
+		}
+	}
+
 	respondWithMappedError(c, err, append(orderRiskControlErrorRules, userOrderCommonErrorRules...), response.CodeInternal, "error.order_create_failed")
 }
 
@@ -332,6 +347,9 @@ var guestOrderCreateExtraErrorRules = []mappedError{
 }
 
 var userOrderCommonErrorRules = []mappedError{
+	{target: smscontract.ErrCapacity, code: response.CodeBadRequest, key: "error.sms_receive_capacity"},
+	{target: smscontract.ErrCapacityUnavailable, code: response.CodeBadRequest, key: "error.sms_receive_capacity_unavailable"},
+	{target: smscontract.ErrDisabled, code: response.CodeBadRequest, key: "error.sms_receive_disabled"},
 	{target: ErrProductSKURequired, code: response.CodeBadRequest, key: "error.order_item_invalid"},
 	{target: productcontract.ErrProductSKUInvalid, code: response.CodeBadRequest, key: "error.order_item_invalid"},
 	{target: productdomain.ErrPurchaseQuantityInvalid, code: response.CodeBadRequest, key: "error.order_item_invalid"},

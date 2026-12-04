@@ -56,6 +56,52 @@ type UpstreamOrder struct {
 	Currency       string
 	Fulfillment    *Fulfillment
 	RefundRecords  []jsonmap.JSON
+	RefundState    string
+	RefundUntil    *time.Time
+	RefundClosedAt *time.Time
+}
+
+// SupplierRefundStatus contains no upstream cost, credentials or delivered codes.
+// AdminReferences is deliberately excluded from ordinary JSON serialization.
+type SupplierRefundStatus struct {
+	Supported       bool                      `json:"supported"`
+	Eligible        bool                      `json:"eligible"`
+	State           string                    `json:"state"`
+	OrderStatus     string                    `json:"order_status"`
+	RefundUntil     *time.Time                `json:"refund_until,omitempty"`
+	RefundClosedAt  *time.Time                `json:"refund_closed_at,omitempty"`
+	Confirmed       bool                      `json:"confirmed"`
+	Uncertain       bool                      `json:"uncertain"`
+	Attempted       bool                      `json:"attempted"`
+	AdminReferences *SupplierRefundReferences `json:"-"`
+}
+
+type SupplierRefundReferences struct {
+	ProcurementOrderID uint   `json:"procurement_order_id"`
+	ConnectionID       uint   `json:"connection_id"`
+	UpstreamOrderNo    string `json:"upstream_order_no"`
+}
+
+type SupplierRefundUseCase interface {
+	GetSupplierRefund(context.Context, uint) (*SupplierRefundStatus, error)
+	RequestSupplierRefund(context.Context, uint, string) (*SupplierRefundStatus, error)
+}
+
+// SupplierRefundOrder is internal trusted transport metadata, never a user DTO.
+type SupplierRefundOrder struct {
+	OrderID         uint
+	OrderNo         string
+	State           string
+	OrderStatus     string
+	FulfillmentMode string
+	External        bool
+	RefundUntil     *time.Time
+	RefundClosedAt  *time.Time
+}
+
+type SupplierRefundConnection interface {
+	GetSupplierRefund(context.Context, uint) (*SupplierRefundOrder, error)
+	RequestSupplierRefund(context.Context, uint, string) (*SupplierRefundOrder, error)
 }
 
 type UpstreamConnection interface {

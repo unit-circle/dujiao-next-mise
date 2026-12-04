@@ -3,6 +3,7 @@ package refund_test
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +42,127 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
+
+type approvedCaseGuard struct {
+	orderID uint
+	key     string
+	value   money.Amount
+}
+
+func (g approvedCaseGuard) CheckRefundAllowed(uint) error {
+	return errors.New("requires reviewed case")
+}
+func (g approvedCaseGuard) CheckApprovedRefund(id uint, key string, value money.Amount) error {
+	if id != g.orderID || key != g.key || !value.Decimal.Equal(g.value.Decimal) {
+		return errors.New("case binding mismatch")
+	}
+	return nil
+}
+
+func TestApprovedAfterSalesWalletRefundIsExactlyOnceAcrossConcurrentRetries(t *testing.T) {
+	svc, db := setupOrderRefundWalletTest(t)
+	pool, _ := db.DB()
+	pool.SetMaxOpenConns(1)
+	createTestUser(t, db, 7001)
+	order := createTestOrder(t, db, 7001, "APPROVED-CASE", decimal.NewFromInt(10))
+	now := time.Now()
+	if e := db.Model(order).Updates(map[string]interface{}{"status": constants.OrderStatusDelivered, "paid_at": now}).Error; e != nil {
+		t.Fatal(e)
+	}
+	value := money.FromDecimal(decimal.NewFromInt(10))
+	key := "aftersales:11111111-1111-4111-8111-111111111111"
+	svc.SetEntitlementRefundGuard(approvedCaseGuard{order.ID, key, value})
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, txn, _, e := svc.AdminRefundToWallet(AdminRefundToWalletInput{OrderID: order.ID, Amount: value, IdempotencyKey: key})
+			if e != nil {
+				t.Error(e)
+			} else if txn == nil || txn.UserID != 7001 {
+				t.Error("missing trusted credit receipt")
+			}
+		}()
+	}
+	wg.Wait()
+	var account walletdomain.Account
+	if e := db.Where("user_id = ?", 7001).First(&account).Error; e != nil {
+		t.Fatal(e)
+	}
+	if !account.Balance.Decimal.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("balance=%s", account.Balance.Decimal)
+	}
+	var refreshed orderdomain.Order
+	if e := db.First(&refreshed, order.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if !refreshed.RefundedAmount.Decimal.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("refunded=%s", refreshed.RefundedAmount.Decimal)
+	}
+	for _, model := range []any{&walletdomain.Transaction{}, &orderdomain.OrderRefundRecord{}} {
+		var n int64
+		if e := db.Model(model).Count(&n).Error; e != nil || n != 1 {
+			t.Fatalf("%T count=%d error=%v", model, n, e)
+		}
+	}
+	if _, _, _, e := svc.AdminRefundToWallet(AdminRefundToWalletInput{OrderID: order.ID, Amount: money.FromDecimal(decimal.NewFromInt(1)), IdempotencyKey: key}); e == nil {
+		t.Fatal("same key accepted changed amount")
+	}
+}
+
+func TestApprovedAfterSalesChildRefundDoesNotDoubleReserveParent(t *testing.T) {
+	svc, db := setupOrderRefundWalletTest(t)
+	createTestUser(t, db, 7002)
+	parent := createTestOrder(t, db, 7002, "CASE-PARENT", decimal.NewFromInt(20))
+	now := time.Now()
+	if e := db.Model(parent).Updates(map[string]interface{}{"status": constants.OrderStatusDelivered, "paid_at": now}).Error; e != nil {
+		t.Fatal(e)
+	}
+	parent.PaidAt = &now
+	child := createTestChildOrderWithFulfillmentType(t, db, parent, "CASE-CHILD", constants.OrderStatusDelivered, decimal.NewFromInt(10), constants.FulfillmentTypeAuto, true)
+	value := money.FromDecimal(decimal.NewFromInt(10))
+	key := "aftersales:22222222-2222-4222-8222-222222222222"
+	svc.SetEntitlementRefundGuard(approvedCaseGuard{child.ID, key, value})
+	for i := 0; i < 3; i++ {
+		if _, _, _, e := svc.AdminRefundToWallet(AdminRefundToWalletInput{OrderID: child.ID, Amount: value, IdempotencyKey: key}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := db.First(parent, parent.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if !parent.RefundedAmount.Decimal.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("parent reserved %s", parent.RefundedAmount.Decimal)
+	}
+	var n int64
+	if e := db.Model(&orderdomain.OrderRefundRecord{}).Count(&n).Error; e != nil || n != 1 {
+		t.Fatalf("records=%d %v", n, e)
+	}
+}
+
+func TestApprovedAfterSalesRejectsMalformedExistingCreditReceipt(t *testing.T) {
+	svc, db := setupOrderRefundWalletTest(t)
+	createTestUser(t, db, 7003)
+	order := createTestOrder(t, db, 7003, "CASE-RECEIPT", decimal.NewFromInt(10))
+	now := time.Now()
+	if e := db.Model(order).Updates(map[string]interface{}{"status": constants.OrderStatusDelivered, "paid_at": now}).Error; e != nil {
+		t.Fatal(e)
+	}
+	value := money.FromDecimal(decimal.NewFromInt(10))
+	key := "aftersales:33333333-3333-4333-8333-333333333333"
+	svc.SetEntitlementRefundGuard(approvedCaseGuard{order.ID, key, value})
+	in := AdminRefundToWalletInput{OrderID: order.ID, Amount: value, IdempotencyKey: key}
+	if _, _, _, e := svc.AdminRefundToWallet(in); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.Model(&walletdomain.Transaction{}).Where("reference = ?", key).Update("direction", constants.WalletTxnDirectionOut).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, _, _, e := svc.AdminRefundToWallet(in); e == nil {
+		t.Fatal("outgoing transaction accepted as refund credit receipt")
+	}
+}
 
 func setupOrderRefundWalletTest(t *testing.T) (*Service, *gorm.DB) {
 	t.Helper()

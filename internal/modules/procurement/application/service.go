@@ -1,6 +1,9 @@
 package application
 
-import procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+import (
+	"github.com/dujiao-next/internal/modules/procurement/application/supplierrefund"
+	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+)
 
 type Options struct {
 	DirectOrders       procurementcontract.DirectOrderReader
@@ -17,6 +20,7 @@ type Options struct {
 }
 
 type Service struct {
+	*supplierrefund.SupplierRefundService
 	directOrders       procurementcontract.DirectOrderReader
 	procRepo           procurementcontract.Repository
 	orderRepo          procurementcontract.OrderRepository
@@ -34,8 +38,9 @@ var _ procurementcontract.UseCase = (*Service)(nil)
 
 func NewService(options Options) *Service {
 	return &Service{
-		directOrders: options.DirectOrders,
-		procRepo:     options.Repository, orderRepo: options.Orders,
+		SupplierRefundService: supplierrefund.New(options.Repository, options.Orders, options.Connections),
+		directOrders:          options.DirectOrders,
+		procRepo:              options.Repository, orderRepo: options.Orders,
 		mappingRepo: options.ProductMappings, skuMapRepo: options.SKUMappings,
 		connections: options.Connections, queue: options.Queue,
 		orderLifecycle: options.OrderLifecycle, downstreamCallback: options.DownstreamCallback,

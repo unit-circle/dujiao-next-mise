@@ -3,13 +3,16 @@ const { chromium } = require(process.env.MISE_PLAYWRIGHT)
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { createHmac } = require('node:crypto')
+const { createHmac, createHash } = require('node:crypto')
+const { execFileSync } = require('node:child_process')
 const base = process.env.MISE_PREVIEW
 const output = process.env.MISE_QA_OUTPUT
 const password = process.env.MISE_QA_PASSWORD
 const jwtSecret = process.env.MISE_QA_JWT_SECRET
 const browserPath = process.env.MISE_BROWSER
 if (!browserPath) throw new Error('MISE_BROWSER must identify a local Chromium browser')
+const fixtureDB = process.env.MISE_QA_DATABASE
+const fixturePython = process.env.MISE_QA_PYTHON
 if (base !== 'http://localhost:15175' || !output || !password || !jwtSecret) throw new Error('Isolated fixture required')
 const labels = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../frontend/user/src/i18n/locales/zh-CN.json')))
 fs.mkdirSync(output, { recursive: true })
@@ -35,6 +38,12 @@ async function signIn(page, user = 1) {
     localStorage.setItem('user_token', data.token)
     localStorage.setItem('user_profile', JSON.stringify(data.user))
   }, login.body.data)
+}
+
+async function openPasskeys(page) {
+  const section = page.locator('[data-security-section="passkey"]')
+  await section.waitFor()
+  if (await section.evaluate(node => node.tagName === 'DETAILS' && !node.open)) await section.locator('summary').click()
 }
 
 async function anonymous(page) {
@@ -84,6 +93,7 @@ async function run(browser, template) {
     }, { times: 1 })
   }
   await page.goto(base + '/me/security')
+  await openPasskeys(page)
   const section = page.getByTestId('passkey-section')
   await section.locator('#passkey-name').waitFor()
   const oldToken = await page.evaluate(() => localStorage.getItem('user_token'))
@@ -96,6 +106,7 @@ async function run(browser, template) {
     assert.ok(await page.evaluate(() => localStorage.getItem('user_token')))
     assert.equal(new URL(page.url()).pathname, '/products')
     await page.goto(base + '/me/security')
+  await openPasskeys(page)
     record('late mutation response preserves current login after SPA navigation')
   } else {
     await section.getByText(labels.passkey.added, { exact: true }).waitFor()
@@ -155,16 +166,33 @@ async function run(browser, template) {
     const unsigned = header + '.' + Buffer.from(JSON.stringify(claims)).toString('base64url')
     const aged = unsigned + '.' + createHmac('sha256', jwtSecret).update(unsigned).digest('base64url')
     await page.evaluate(token => localStorage.setItem('user_token', token), aged)
+    const unknownDigest = await api(page, '/me/passkeys/register/options', { name: 'unregistered token digest' })
+    assert.equal(unknownDigest.body.status_code, 401)
+    // Age only this disposable fixture session. A changed JWT alone correctly
+    // fails the new server-side digest check before recent-auth validation.
+    assert.ok(fixtureDB && fixturePython && /^passkey-local-[0-9a-f]+$/.test(path.basename(path.dirname(fixtureDB))))
+    assert.equal(path.basename(fixtureDB), 'fixture.sqlite')
+    execFileSync(fixturePython, ['-c', `import sys,json,sqlite3,pathlib,datetime
+p=json.load(sys.stdin);f=pathlib.Path(p['database']);assert f.is_file() and not f.is_symlink()
+assert f.name=='fixture.sqlite' and f.parent.name.startswith('passkey-local-')
+with sqlite3.connect(f,timeout=10) as db:
+ r=db.execute('UPDATE user_sessions SET token_hash=?,authenticated_at=? WHERE id=? AND token_hash=? AND revoked_at IS NULL',(p['new'],datetime.datetime.fromtimestamp(p['time'],datetime.timezone.utc).isoformat(),p['sid'],p['old']))
+ assert r.rowcount==1
+`], { input: JSON.stringify({database: fixtureDB, new: createHash('sha256').update(aged).digest('hex'), old: createHash('sha256').update(token).digest('hex'), sid: claims.sid, time: claims.auth_time}), stdio: ['pipe', 'pipe', 'pipe'] })
+    assert.equal((await api(page, '/me', undefined, 'GET')).body.status_code, 0)
     const denied = await api(page, '/me/passkeys/register/options', { name: 'expired authentication' })
     assert.equal(denied.body.status_code, 403)
     await page.goto(base + '/me/security')
+  await openPasskeys(page)
     await section.getByRole('button', { name: labels.passkey.reauth, exact: true }).click()
     await page.waitForURL(url => url.pathname === '/auth/login' && url.searchParams.get('redirect') === '/me/security')
     await page.getByTestId('passkey-login').click()
     await page.waitForURL(url => url.pathname === '/me/security')
+    await openPasskeys(page)
     record('old authentication blocked; reauthentication returns to security')
   } else {
     await page.goto(base + '/me/security')
+  await openPasskeys(page)
   }
   await section.getByText('改名后的设备', { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })

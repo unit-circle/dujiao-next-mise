@@ -22,12 +22,12 @@
     <div class="grid grid-cols-1 gap-4" :class="requiresOldEmailCode ? 'lg:grid-cols-2' : ''">
       <VerificationCodeField v-if="requiresOldEmailCode" :model-value="oldCode"
         :label="t('personalCenter.security.oldCodeLabel')" :placeholder="t('personalCenter.security.codePlaceholder')"
-        :send-label="t('personalCenter.security.sendOldCode')" :sending="sendingCode" :countdown="oldCodeCooldown"
-        :error-message="errorMessage" @update:model-value="$emit('update:oldCode', $event)" @send="$emit('sendOldCode')" />
+        :send-label="t('personalCenter.security.sendOldCode')" :sending="sendingCode && sendTarget === 'old'" :send-disabled="sendingCode" :countdown="oldCodeCooldown"
+        :error-message="oldCodeError" @update:model-value="$emit('update:oldCode', $event)" @send="sendCode('old')" />
       <VerificationCodeField :model-value="newCode"
         :label="t('personalCenter.security.newCodeLabel')" :placeholder="t('personalCenter.security.codePlaceholder')"
-        :send-label="t('personalCenter.security.sendNewCode')" :sending="sendingCode" :countdown="newCodeCooldown"
-        :error-message="errorMessage" @update:model-value="$emit('update:newCode', $event)" @send="$emit('sendNewCode')" />
+        :send-label="t('personalCenter.security.sendNewCode')" :sending="sendingCode && sendTarget === 'new'" :send-disabled="sendingCode" :countdown="newCodeCooldown"
+        :error-message="newCodeError" @update:model-value="$emit('update:newCode', $event)" @send="sendCode('new')" />
     </div>
 
     <div class="border-t pt-5">
@@ -43,6 +43,7 @@
 </template>
 
 <script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import VerificationCodeField from '../VerificationCodeField.vue'
 import { Button } from '@/components/ui/button'
@@ -51,7 +52,7 @@ import { Label } from '@/components/ui/label'
 
 const { t } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   currentEmailDisplay: string
   requiresOldEmailCode: boolean
   newEmail: string
@@ -61,10 +62,11 @@ defineProps<{
   oldCodeCooldown: number
   newCodeCooldown: number
   changingEmail: boolean
-  errorMessage?: string
+  oldCodeError?: string
+  newCodeError?: string
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   submit: []
   sendOldCode: []
   sendNewCode: []
@@ -72,4 +74,18 @@ defineEmits<{
   'update:oldCode': [value: string]
   'update:newCode': [value: string]
 }>()
+
+const sendTarget = ref<'old' | 'new' | null>(null)
+function sendCode(target: 'old' | 'new') {
+  if (props.sendingCode || sendTarget.value) return
+  if ((target === 'old' ? props.oldCodeCooldown : props.newCodeCooldown) > 0) return
+  sendTarget.value = target
+  if (target === 'old') emit('sendOldCode')
+  else emit('sendNewCode')
+  // Validation may stop before the store starts a request. Do not latch the UI.
+  void nextTick(() => { if (!props.sendingCode) sendTarget.value = null })
+}
+watch(() => props.sendingCode, sending => {
+  if (!sending) sendTarget.value = null
+})
 </script>

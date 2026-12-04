@@ -6,6 +6,8 @@ const path = require('node:path')
 const base = process.env.MISE_PREVIEW || 'http://127.0.0.1:15173'
 const output = process.env.MISE_QA_OUTPUT
 const emailPreview = process.env.MISE_EMAIL_PREVIEW
+const emailLogoURL = process.env.MISE_EMAIL_LOGO_URL
+const emailLogoFile = process.env.MISE_EMAIL_LOGO_FILE
 if (!output || !['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) throw new Error('Local preview and output required')
 fs.mkdirSync(output, { recursive: true })
 const labels = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../frontend/user/src/i18n/locales/zh-CN.json'), 'utf8'))
@@ -18,6 +20,27 @@ let activePage
 async function checkWidth(page, name) {
   const dimensions = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth }))
   assert.ok(dimensions.scroll <= dimensions.width + 1, `${name}: horizontal overflow ${JSON.stringify(dimensions)}`)
+}
+
+async function openSecuritySection(page, name) {
+  const details = page.locator(`details[data-security-section="${name}"]`)
+  if (await details.count() && await details.getAttribute('open') === null) await details.locator('summary').click()
+}
+
+async function checkCodeContrast(page) {
+  const ratio = await page.locator('.verification-code-controls input').first().evaluate(input => {
+    const style = getComputedStyle(input)
+    const luminance = color => {
+      const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => {
+        const s = v / 255
+        return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4
+      })
+      return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722
+    }
+    const a = luminance(style.color), b = luminance(style.backgroundColor)
+    return (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
+  })
+  assert.ok(ratio >= 4.5, `verification code contrast too low: ${ratio}`)
 }
 
 async function setup(browser, template, authenticated) {
@@ -33,6 +56,7 @@ async function setup(browser, template, authenticated) {
   }, { template, authenticated, profile })
   await context.route('**/*', async route => {
     const url = new URL(route.request().url())
+    if (emailLogoURL && emailLogoFile && url.href === emailLogoURL) return route.fulfill({ contentType: 'image/png', body: fs.readFileSync(emailLogoFile) })
     if (url.origin !== new URL(base).origin) return route.abort()
     if (url.pathname === '/__qa-email-preview') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(emailPreview, 'utf8') })
     if (!url.pathname.startsWith('/api/')) return route.continue()
@@ -44,6 +68,11 @@ async function setup(browser, template, authenticated) {
       registration_enabled: true, email_verification_enabled: true, seo: {}, scripts: [],
       captcha: { provider: 'none', scenes: {} }, nav_config: { builtin: { blog: true, about: true, notice: true }, custom_items: [] },
     }
+    else if (p === '/me/team') data = {owned_team:null,members:[],memberships:[],invitations:[],audit:[],requires_reauthentication:true}
+    else if (p === '/me/sessions') data = {items:[]}
+    else if (p === '/wallet/balance-alert') data = {enabled:false,threshold:'20.00'}
+    else if (p === '/me/wallet/commission-transfer') data = {available_amount:'0.00'}
+    else if (p === '/me/guest-orders') data = {email:profile.email,claimable_orders:0}
     else if (p === '/me' || p === '/auth/me') data = profile
     else if (p === '/orders') { data = [order]; pageInfo = pagination }
     else if (p === '/orders/stats') data = { by_status: { completed: 1 } }
@@ -62,7 +91,7 @@ async function setup(browser, template, authenticated) {
         state.failEmail = false
         return route.fulfill({ status: 400, json: { status_code: 400, msg: '本地模拟：验证码发送失败，请重试', data: null } })
       }
-      await new Promise(resolve => setTimeout(resolve, 250))
+      await new Promise(resolve => setTimeout(resolve, 1000))
       data = {}
     }
     else if (method !== 'GET' && p !== '/wallet/payment-channels') {
@@ -74,51 +103,67 @@ async function setup(browser, template, authenticated) {
   const page = await context.newPage()
   activePage = page
   page.on('pageerror', e => errors.push(`${template}: ${e.message}`))
+  page.on('requestfailed', req => { if (!req.url().includes('/api/')) console.error(JSON.stringify({assetRequestFailed:req.url(),reason:req.failure()?.errorText})) })
   return { context, page, state }
 }
 
 async function accountChecks(browser, template) {
   const { context, page, state } = await setup(browser, template, true)
   await page.goto(`${base}/me`)
-  await page.locator('.account-order-table').getByText(order.order_no, { exact: true }).waitFor()
+  await page.getByTestId('overview-balance').getByText('125.50', { exact: true }).waitFor()
   assert.equal(new URL(page.url()).pathname, '/me')
-  assert.equal(await page.locator('.mise-account-primary button').count(), 4)
+  await page.locator('[data-account-section="orders"]').click()
+  await page.locator('.account-order-table').getByText(order.order_no, { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-account-section]').count(), 10)
   assert.match(await page.locator('.account-order-table').innerText(), /120\.00 CNY/)
   await checkWidth(page, `${template} desktop orders`)
   await page.screenshot({ path: path.join(output, `${template}-account-desktop.png`), fullPage: true })
-  await page.locator('.mise-account-primary').getByRole('button', { name: labels.personalCenter.tabs.wallet, exact: true }).click()
+  await page.locator('[data-account-section="wallet"]').click()
   await page.getByText('125.50 CNY', { exact: true }).first().waitFor()
   assert.equal(new URL(page.url()).pathname, '/me/wallet')
-  await page.locator('.mise-account-more summary').click()
-  await page.locator('.mise-account-secondary').getByRole('button', { name: labels.personalCenter.tabs.profile, exact: true }).click()
-  await page.waitForURL('**/me/profile')
-  assert.equal(new URL(page.url()).pathname, '/me/profile')
+  await page.locator('[data-account-section="security"]').click()
+  await page.waitForURL('**/me/security')
   assert.ok(await page.locator('input').evaluateAll(nodes => nodes.some(n => n.value === '本地测试账户')))
-  assert.equal(await page.locator('.mise-account-more').getAttribute('open'), null)
-  await page.locator('.mise-account-primary').getByRole('button', { name: labels.personalCenter.tabs.security, exact: true }).click()
+  assert.equal(await page.locator('details[data-security-section]').count(), 0)
+  await page.locator('[data-security-section="email"]').waitFor()
+  await checkWidth(page, `${template} security summary`)
+  await page.screenshot({ path: path.join(output, `${template}-security-summary.png`), fullPage: true })
+  await openSecuritySection(page, 'email')
   const oldCode = page.getByLabel(labels.personalCenter.security.oldCodeLabel, { exact: true })
   await oldCode.waitFor()
   assert.equal(await oldCode.getAttribute('autocomplete'), 'one-time-code')
   await oldCode.fill('012345')
   const oldField = page.locator('.verification-code-field').filter({ has: oldCode })
+  const newCode = page.getByLabel(labels.personalCenter.security.newCodeLabel, { exact: true })
+  const newField = page.locator('.verification-code-field').filter({ has: newCode })
   state.failEmail = true
   await oldField.getByRole('button').click()
   await oldField.getByRole('alert').getByText(/验证码发送失败/).waitFor()
   assert.equal(await oldCode.getAttribute('aria-invalid'), 'true')
   assert.equal(await oldField.getByRole('button').isDisabled(), false)
   await oldField.getByRole('button').click()
+  await oldField.getByRole('button').getByText(labels.auth.codeDelivery.sending, { exact: true }).waitFor()
+  assert.equal(await newField.getByRole('button').getAttribute('aria-busy'), 'false', 'new email must not show old email sending state')
+  assert.equal(await newField.getByRole('button').isDisabled(), true, 'keep duplicate sends blocked during the pending request')
   await oldField.getByText(labels.auth.codeDelivery.sent, { exact: true }).waitFor()
   assert.ok(await oldField.getByRole('button').isDisabled())
   assert.equal(await oldCode.getAttribute('aria-invalid'), null)
   assert.match(await oldField.getByRole('button').innerText(), /\d+/)
   assert.equal(state.sends, 2)
+  assert.equal(await newField.getByRole('button').isDisabled(), false, 'sending to old email must not disable new email')
+  assert.equal(await newCode.getAttribute('aria-invalid'), null)
+  await checkCodeContrast(page)
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await checkCodeContrast(page)
+  await page.screenshot({ path: path.join(output, `${template}-security-dark.png`), fullPage: true })
+  await page.evaluate(() => document.documentElement.classList.remove('dark'))
   await page.screenshot({ path: path.join(output, `${template}-security-code.png`), fullPage: true })
   await page.goto(`${base}/me/overview`)
   await page.locator('.mise-account').waitFor()
   assert.equal(new URL(page.url()).pathname, '/me/overview')
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
-    await page.goto(`${base}/me`)
+    await page.goto(`${base}/me/orders`)
     await page.locator('.account-mobile-orders').getByText(new RegExp(order.order_no)).waitFor()
     assert.equal(await page.locator('.account-order-table').isVisible(), false)
     await checkWidth(page, `${template} mobile ${width}`)
@@ -151,6 +196,11 @@ async function emailCodeChecks(browser, template) {
     assert.equal(await field.locator('input').inputValue(), '012345')
     assert.equal(await field.locator('input').evaluate(n => getComputedStyle(n).fontSize), '26px')
     await checkWidth(page, `${template} ${route}`)
+    await checkCodeContrast(page)
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await checkCodeContrast(page)
+    await page.screenshot({ path: path.join(output, `${template}-${route}-code-dark.png`), fullPage: true })
+    await page.evaluate(() => document.documentElement.classList.remove('dark'))
     await page.screenshot({ path: path.join(output, `${template}-${route}-code-mobile.png`), fullPage: true })
   }
   assert.equal(state.sends, 4)
@@ -170,7 +220,14 @@ async function emailCodeChecks(browser, template) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`${base}/__qa-email-preview`)
       assert.equal(await page.locator('[data-verification-code]').innerText(), '012345')
-      assert.equal(await page.locator('[data-verification-code]').evaluate(n => getComputedStyle(n).fontSize), '36px')
+      assert.ok(await page.locator('[data-verification-code]').evaluate(n => parseFloat(getComputedStyle(n).fontSize) >= 36))
+      if (emailLogoURL) {
+        const logo = page.locator('img[data-shop-logo]')
+        assert.equal(await logo.getAttribute('src'), emailLogoURL)
+        await logo.evaluate(image => image.decode())
+        assert.ok(await logo.evaluate(image => image.naturalWidth > 0 && image.naturalHeight > 0))
+        assert.ok(await logo.getAttribute('alt'))
+      }
       await page.getByText('有效期 10 分钟，请尽快完成验证。', { exact: true }).last().waitFor()
       await checkWidth(page, `email ${width}`)
       await page.screenshot({ path: path.join(output, `email-preview-${width}.png`), fullPage: true })

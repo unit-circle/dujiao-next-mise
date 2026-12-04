@@ -181,6 +181,7 @@ const navGroups = computed<NavGroup[]>(() => {
           icon: ShieldCheck,
           permission: 'GET:/admin/settings',
         },
+        { label: t('afterSales.title'), to: '/after-sales', icon: ReceiptText, permission: 'GET:/admin/aftersales/requests' },
         {
           label: t('admin.navItems.orderRefunds'),
           to: '/order-refunds',
@@ -236,6 +237,18 @@ const navGroups = computed<NavGroup[]>(() => {
           to: '/wallet-config',
           icon: Wallet,
           permission: 'GET:/admin/settings',
+        },
+        {
+          label: t('walletWithdraw.title'),
+          to: '/wallet-withdrawals',
+          icon: Wallet,
+          permission: 'GET:/admin/wallet/withdrawals',
+        },
+        {
+          label: t('walletWithdraw.settingsTitle'),
+          to: '/wallet-withdrawal-settings',
+          icon: Wallet,
+          permission: 'GET:/admin/wallet/withdrawal-settings',
         },
         {
           label: t('admin.navItems.userLoginLogs'),
@@ -429,6 +442,12 @@ const navGroups = computed<NavGroup[]>(() => {
       label: t('admin.navGroups.integrationManagement'),
       icon: Link,
       items: [
+        {
+          label: t('smsReceive.title'),
+          to: '/sms-receive',
+          icon: KeyRound,
+          permission: 'GET:/admin/sms-receive/settings',
+        },
         {
           label: t('admin.navItems.siteConnections'),
           to: '/site-connections',

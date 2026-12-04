@@ -282,7 +282,7 @@
                 <div>
                   <div class="font-semibold text-foreground">{{ getLocalizedText(item.title) }}</div>
                   <div class="mt-1 text-xs text-muted-foreground">
-                    {{ t('orderDetail.quantityLabel') }}：{{ item.quantity }} · {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type) }}
+                    {{ t('orderDetail.quantityLabel') }}：{{ item.quantity }} · {{ t('orderDetail.itemFulfillmentLabel') }}：{{ fulfillmentTypeLabelText(item.fulfillment_type, item) }}
                   </div>
                   <div v-if="orderItemSkuText(item)" class="mt-0.5 text-xs text-muted-foreground">
                     {{ t('orderDetail.itemSkuLabel') }}：{{ orderItemSkuText(item) }}

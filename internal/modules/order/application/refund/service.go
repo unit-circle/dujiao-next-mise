@@ -56,13 +56,52 @@ type AdminOrderRefundItem struct {
 
 // Service 编排订单退款、退款记录和关联领域的逆向处理。
 type Service struct {
-	orderStore         ordercontract.Store
-	userRepo           usercontract.Store
-	affiliateRefund    affiliateRefundProcessor
-	settingService     *settingsapp.Service
-	resellerAccounting resellerAccountingTransactions
-	wallets            *walletapp.Service
-	payments           paymentFeeReader
+	orderStore             ordercontract.Store
+	userRepo               usercontract.Store
+	affiliateRefund        affiliateRefundProcessor
+	settingService         *settingsapp.Service
+	resellerAccounting     resellerAccountingTransactions
+	wallets                *walletapp.Service
+	payments               paymentFeeReader
+	entitlementRefundGuard EntitlementRefundGuard
+}
+
+// EntitlementRefundGuard 要求权益所属模块先回收未使用权益，再允许退款。
+// 实现必须在返回 nil 前持久化回收状态，以阻止随后到达的付款交付重试。
+type EntitlementRefundGuard interface {
+	CheckRefundAllowed(orderID uint) error
+}
+
+// ApprovedEntitlementRefundGuard validates a durable, administrator-approved
+// after-sales request. HTTP handlers never accept its internal request key.
+type ApprovedEntitlementRefundGuard interface {
+	CheckApprovedRefund(orderID uint, requestKey string, amount money.Amount) error
+}
+
+// SetEntitlementRefundGuard 由组合根注入；普通商品可由适配器直接放行。
+func (s *Service) SetEntitlementRefundGuard(guard EntitlementRefundGuard) {
+	s.entitlementRefundGuard = guard
+}
+
+// 在退款事务外调用跨模块守卫，避免单连接 SQLite 的嵌套事务死锁。
+// 父订单退款覆盖所有子订单，不能绕过已交付权益的退款限制。
+func (s *Service) checkEntitlementRefundAllowed(orderID uint) error {
+	if s.entitlementRefundGuard == nil {
+		return nil
+	}
+	if err := s.entitlementRefundGuard.CheckRefundAllowed(orderID); err != nil {
+		return err
+	}
+	children, err := s.orderStore.ListChildren(orderID)
+	if err != nil {
+		return ErrOrderFetchFailed
+	}
+	for _, child := range children {
+		if err := s.entitlementRefundGuard.CheckRefundAllowed(child.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type affiliateRefundProcessor interface {
@@ -276,6 +315,9 @@ func (s *Service) AdminManualRefund(input AdminManualRefundInput) (*orderdomain.
 	}
 	if initialOrder == nil {
 		return nil, nil, ErrOrderNotFound
+	}
+	if err := s.checkEntitlementRefundAllowed(input.OrderID); err != nil {
+		return nil, nil, err
 	}
 	feeSnapshot := paymentFeeRefundSnapshot{rootOrderID: paymentFeeRefundRootOrderID(initialOrder)}
 	if input.PaymentFeeRefunded {

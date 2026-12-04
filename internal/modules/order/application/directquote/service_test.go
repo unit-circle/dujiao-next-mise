@@ -3,6 +3,9 @@ package directquote
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +200,47 @@ func TestDirectQuoteDisplaysEligibilityAndBlocksUnquotedOrders(t *testing.T) {
 	}
 	if _, err := service.Order(ctx, 10, started.Ticket, "127.0.0.1"); err != nil || orders.calls != 1 {
 		t.Fatalf("valid quote could not create order: %v", err)
+	}
+}
+
+type teamAccessFake struct{ allowedTeam, allowedUser uint }
+
+func (f teamAccessFake) CheckPurchaseAccess(_ context.Context, teamID, uid uint) error {
+	if teamID != f.allowedTeam || uid != f.allowedUser {
+		return teamcontract.ErrForbidden
+	}
+	return nil
+}
+func TestDirectQuoteTeamIsVerifiedAndSignedToActor(t *testing.T) {
+	g := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute)}
+	o := &quoteOrderFake{}
+	s := NewDirectQuoteService(g, o, strings.Repeat("test-only-", 8))
+	s.SetTeamAccess(teamAccessFake{7, 10})
+	input := ordercontract.DirectQuoteInput{AccountTeamID: 8, SKUCode: "chatgpt-plus-us-code", Consent: true, Inputs: map[string]string{"session": "synthetic-sensitive-value"}}
+	if _, e := s.Create(context.Background(), 10, input); !errors.Is(e, teamcontract.ErrForbidden) || g.received != nil {
+		t.Fatalf("unverified team reached upstream: %v", e)
+	}
+	input.AccountTeamID = 7
+	r, e := s.Create(context.Background(), 10, input)
+	if e != nil {
+		t.Fatal(e)
+	}
+	parts := strings.Split(r.Ticket, ".")
+	payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims map[string]any
+	if e = json.Unmarshal(payload, &claims); e != nil {
+		t.Fatal(e)
+	}
+	claims["account_team_id"] = 8
+	changed, _ := json.Marshal(claims)
+	parts[1] = base64.RawURLEncoding.EncodeToString(changed)
+	if _, e = s.Order(context.Background(), 10, strings.Join(parts, "."), "127.0.0.1"); e == nil || o.calls != 0 {
+		t.Fatal("unsigned team retarget accepted")
+	}
+	if _, e = s.Order(context.Background(), 10, r.Ticket, "127.0.0.1"); e != nil {
+		t.Fatal(e)
+	}
+	if o.binding.AccountTeamID != 7 || o.binding.UserID != 10 {
+		t.Fatalf("lost team/actor binding %+v", o.binding)
 	}
 }

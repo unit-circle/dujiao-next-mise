@@ -1,3 +1,5 @@
+import { smsSkuLabels } from '../i18n/skuSms.ts'
+
 export const normalizeSkuId = (value: unknown) => {
   const numberValue = Number(value)
   if (!Number.isFinite(numberValue)) return 0
@@ -120,6 +122,13 @@ export const formatSkuSpecValues = (specValues: unknown, locale?: string) => {
   if (typeof normalizedSpecValues !== 'object') return normalizeSpecValue(normalizedSpecValues, locale)
   if (isLocalizedObject(normalizedSpecValues)) {
     return resolveLocalizedText(normalizedSpecValues, locale)
+  }
+  const spec = normalizedSpecValues as Record<string, unknown>
+  const uses = Number(spec.sms_receive_uses)
+  const mode = spec.sms_receive_mode
+  if (Number.isSafeInteger(uses) && uses > 0 && (mode === 'direct' || mode === 'card')) {
+    const labels = smsSkuLabels[localeFallbacks(locale)[0]!]!
+    return `${labels.uses.replace('{count}', String(uses))} · ${labels[mode]}`
   }
   const entries = Object.entries(normalizedSpecValues as Record<string, unknown>)
     .map(([key, value]) => {

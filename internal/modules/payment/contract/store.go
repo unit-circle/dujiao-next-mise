@@ -5,6 +5,7 @@ import (
 
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
+	guestcashcontract "github.com/dujiao-next/internal/modules/wallet/guestcash/contract"
 )
 
 // Store 是支付记录持久化与事务边界。
@@ -41,4 +42,5 @@ type Transaction interface {
 	ordercontract.Transaction
 	Payments() Store
 	PaymentChannels() ChannelStore
+	GuestCash() guestcashcontract.Repository
 }

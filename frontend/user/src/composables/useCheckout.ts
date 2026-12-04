@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useCartStore, type CartItem } from '../stores/cart'
 import { useBuyNowStore } from '../stores/buyNow'
 import { useAppStore } from '../stores/app'
+import { useAccountTeamStore } from '../stores/accountTeam'
+import { accountTeamAPI } from '../api/accountTeam'
 import { useUserAuthStore } from '../stores/userAuth'
 import { guestOrderAPI, userOrderAPI, walletAPI, type CaptchaPayload } from '../api'
 import { debounceAsync } from '../utils/debounce'
@@ -12,6 +14,7 @@ import { amountToCents, basisPointsToPercent, centsToAmount, parseInteger, rateT
 import { buildSkuDisplayText, normalizeSkuId } from '../utils/sku'
 import { refreshCartStockSnapshots, cartItemPurchaseLimit as itemPurchaseLimit, cartItemPurchaseMin as itemPurchaseMin } from '../utils/cartStock'
 import { getImageUrl } from '../utils/image'
+import { normalizeStockTotal, availableStockFromQuantity } from '../utils/publicStock'
 import { getAffiliateCode, getAffiliateVisitorKey } from '../utils/affiliate'
 import { saveGuestOrderAuth } from '../utils/guestOrderAuth'
 import ImageCaptcha from '../components/captcha/ImageCaptcha.vue'
@@ -50,6 +53,7 @@ export function useCheckout() {
   const buyNowStore = useBuyNowStore()
   const appStore = useAppStore()
   const userAuthStore = useUserAuthStore()
+  const accountTeam = useAccountTeamStore()
   const { t } = useI18n()
 
   const { getLocalizedText, siteCurrency, formatPrice } = useLocalized()
@@ -120,7 +124,7 @@ export function useCheckout() {
     return filtered.filter((ch: any) => !isChannelHiddenForAmount(ch))
   })
 
-  const walletOnlyPayment = computed(() => !!appStore.config?.wallet_only_payment)
+  const walletOnlyPayment = computed(() => !!appStore.config?.wallet_only_payment || accountTeam.purchaseTeamID > 0)
   // 分销白标店内后端会清零优惠券/促销/会员/批发等所有折扣（reseller 定价为固定加价），
   // 据此在结算页隐藏优惠券输入与恒为 0 的折扣预览行，避免买家填了无效优惠码。
   const isResellerTenant = computed(() => appStore.isResellerTenant)
@@ -819,8 +823,11 @@ export function useCheckout() {
     }
 
     submitting.value = true
+    const submittingTeam = accountTeam.purchaseTeamID
+    const submittingToken = userAuthStore.token
     try {
       await loadPreviewNow()
+      if (submittingTeam !== accountTeam.purchaseTeamID || submittingToken !== userAuthStore.token) return
       if (previewError.value) {
         error.value = previewError.value
         return
@@ -828,8 +835,9 @@ export function useCheckout() {
 
       const payload = {
         ...buildOrderPayload(),
-        channel_id: requiresOnlineChannel.value ? (selectedChannelId.value || undefined) : undefined,
-        use_balance: useBalance.value,
+        account_team_id: submittingTeam || undefined,
+        channel_id: submittingTeam ? undefined : requiresOnlineChannel.value ? (selectedChannelId.value || undefined) : undefined,
+        use_balance: submittingTeam ? true : useBalance.value,
       }
 
       let responseData: any
@@ -914,18 +922,21 @@ export function useCheckout() {
     { deep: true }
   )
 
+  let walletSequence = 0
+  let walletDisposed = false
   const loadWalletBalance = async () => {
-    if (!userAuthStore.isAuthenticated) return
+    const stamp = ++walletSequence, token = userAuthStore.token, teamID = accountTeam.purchaseTeamID
+    walletBalance.value = '0'
+    if (!token) { walletLoading.value = false; return }
     walletLoading.value = true
+    const current = () => !walletDisposed && stamp === walletSequence && userAuthStore.token === token && localStorage.getItem('user_token') === token && teamID === accountTeam.purchaseTeamID
     try {
-      const response = await walletAPI.account()
-      walletBalance.value = String(response.data.data?.balance || '0')
-    } catch {
-      walletBalance.value = '0'
-    } finally {
-      walletLoading.value = false
-    }
+      const response = teamID ? await accountTeamAPI.wallet(teamID) : await walletAPI.account()
+      if (current()) walletBalance.value = String(response.data.data?.balance || '0')
+    } catch { if (current()) walletBalance.value = '0' }
+    finally { if (current()) walletLoading.value = false }
   }
+  watch([() => accountTeam.purchaseTeamID, () => userAuthStore.token], () => { selectedChannelId.value = null; void loadWalletBalance() }, { flush: 'sync' })
 
   onMounted(async () => {
     if (!appStore.config) {
@@ -937,6 +948,7 @@ export function useCheckout() {
   })
 
   onUnmounted(() => {
+    walletDisposed = true; walletSequence++
     debouncedLoadPreview.cancel()
     debouncedLoadOrderPaymentChannels.cancel()
   })
@@ -1025,20 +1037,6 @@ export function useCheckout() {
     return originalCents !== null && payableCents !== null && originalCents > payableCents
   }
 
-  const normalizeStockNumber = (value: unknown) => {
-    const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) return 0
-    return Math.max(Math.floor(numberValue), 0)
-  }
-
-  const normalizeManualStockTotal = (value: unknown) => {
-    const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) return 0
-    const integerValue = Math.floor(numberValue)
-    if (integerValue === -1) return -1
-    return Math.max(integerValue, 0)
-  }
-
   const hasItemStockSnapshot = (item: CartItem) => Boolean(String(item.skuStockSnapshotAt || '').trim())
 
   const shouldEnforceItemStock = (item: CartItem) => {
@@ -1047,7 +1045,7 @@ export function useCheckout() {
     if (item.fulfillmentType === 'upstream') return true
     if (item.fulfillmentType !== 'manual') return false
     if (!hasItemStockSnapshot(item)) return false
-    const total = normalizeManualStockTotal(item.skuManualStockTotal)
+    const total = normalizeStockTotal(item.skuManualStockTotal)
     if (total === -1) return false
     if (item.skuStockEnforced === true) return true
     if (item.skuStockEnforced === false) return false
@@ -1060,14 +1058,12 @@ export function useCheckout() {
     }
     if (!shouldEnforceItemStock(item)) return null
     if (item.fulfillmentType === 'upstream') {
-      const upstreamStock = Number(item.skuUpstreamStock ?? 0)
-      if (upstreamStock === -1) return null // 无限库存
-      return Math.max(upstreamStock, 0)
+      return availableStockFromQuantity(item.skuUpstreamStock)
     }
     if (item.fulfillmentType === 'auto') {
-      return normalizeStockNumber(item.skuAutoStockAvailable)
+      return availableStockFromQuantity(item.skuAutoStockAvailable)
     }
-    const total = normalizeManualStockTotal(item.skuManualStockTotal)
+    const total = normalizeStockTotal(item.skuManualStockTotal)
     if (total === -1) return null
     return total
   }

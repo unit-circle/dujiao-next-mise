@@ -1,3 +1,4 @@
+import { displayFulfillmentType } from '../utils/smsReceive'
 import { computed, ref, type Ref } from 'vue'
 import DOMPurify from 'dompurify'
 import { useI18n } from 'vue-i18n'
@@ -60,7 +61,7 @@ export function useOrderDisplayHelpers(order: Ref<any>) {
     }
     return map[orderStatusVariant(status)] || 'pill-out'
   }
-  const fulfillmentTypeLabelText = (type: string) => fulfillmentTypeLabel(t, type, 'orderDetail')
+  const fulfillmentTypeLabelText = (type: string, item?: unknown) => fulfillmentTypeLabel(t, displayFulfillmentType(item, type), 'orderDetail')
   const fulfillmentStatusLabelText = (status: string) => fulfillmentStatusLabel(t, status, 'orderDetail')
 
   const resolvedChildStatus = (child: any) => {

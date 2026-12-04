@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
 import { useRouter } from 'vue-router'
 import { userAuthAPI } from '../api'
 import { userProfileAPI } from '../api/user'
 import { passkeyAPI } from '../api/passkey'
 import { getPasskey } from '../utils/passkey'
+import { userApi } from '../api/client'
 
 export const useUserAuthStore = defineStore('user-auth', () => {
     const router = useRouter()
@@ -30,6 +31,40 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     const inviteTicket = ref<string>('')
 
     const isAuthenticated = computed(() => !!token.value)
+    let authRevision = 0
+
+    const syncStoredAuth = () => {
+        const storedToken = localStorage.getItem('user_token') || ''
+        if (storedToken !== token.value) {
+            authRevision++
+            challengeToken.value = ''
+            challengeExpiresAt.value = ''
+            inviteTicket.value = ''
+        }
+        token.value = storedToken
+        try { user.value = storedToken ? JSON.parse(localStorage.getItem('user_profile') || 'null') : null }
+        catch { user.value = null }
+    }
+    const onStorage = (event: StorageEvent) => {
+        if (event.storageArea && event.storageArea !== localStorage) return
+        if (event.key === null || event.key === 'user_token' || event.key === 'user_profile') syncStoredAuth()
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('user-auth-storage-change', syncStoredAuth)
+    onScopeDispose(() => {
+        window.removeEventListener('storage', onStorage)
+        window.removeEventListener('user-auth-storage-change', syncStoredAuth)
+    })
+
+    const beginAuthentication = () => {
+        const revision = ++authRevision
+        const activeToken = token.value
+        return () => {
+            if (revision !== authRevision || token.value !== activeToken || (localStorage.getItem('user_token') || '') !== activeToken) {
+                throw new DOMException('Login session changed', 'AbortError')
+            }
+        }
+    }
 
     const setToken = (newToken: string) => {
         token.value = newToken
@@ -42,10 +77,24 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const clearAuth = () => {
+        authRevision++
         token.value = ''
         user.value = null
+        challengeToken.value = ''
+        challengeExpiresAt.value = ''
+        inviteTicket.value = ''
         localStorage.removeItem('user_token')
         localStorage.removeItem('user_profile')
+    }
+
+    const clearAuthForToken = (expectedToken: string, redirect?: string) => {
+        if (!expectedToken || token.value !== expectedToken || localStorage.getItem('user_token') !== expectedToken) {
+            syncStoredAuth()
+            return false
+        }
+        clearAuth()
+        if (redirect) void router.push(redirect)
+        return true
     }
 
     const sendVerifyCode = async (payload: any) => {
@@ -59,9 +108,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const register = async (payload: any) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.register(payload)
+            checkActive()
             const { token: accessToken, user: userData } = response.data.data
             if (accessToken) {
                 setToken(accessToken)
@@ -81,9 +132,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const login = async (payload: any) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.login(payload)
+            checkActive()
             return handleLoginResponse(response.data.data)
         } finally {
             loading.value = false
@@ -92,11 +145,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
 
     const passkeyLogin = async (rememberMe: boolean, signal: AbortSignal) => {
         if (loading.value) throw new Error('login_in_progress')
-        const activeToken = token.value
+        const checkSession = beginAuthentication()
         loading.value = true
         const checkActive = () => {
             signal.throwIfAborted()
-            if (token.value !== activeToken || (localStorage.getItem('user_token') || '') !== activeToken) throw new DOMException('Login session changed', 'AbortError')
+            checkSession()
         }
         try {
             const response = await passkeyAPI.loginOptions(rememberMe)
@@ -122,6 +175,7 @@ export const useUserAuthStore = defineStore('user-auth', () => {
         if (!challengeToken.value) {
             throw new Error('challenge_token_missing')
         }
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.verify2FA({
@@ -129,6 +183,7 @@ export const useUserAuthStore = defineStore('user-auth', () => {
                 ...payload,
             })
             const data = response.data.data || {}
+            checkActive()
             const { token: accessToken, user: userData } = data
             setToken(accessToken)
             setUser(userData)
@@ -157,9 +212,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const telegramLogin = async (payload: any) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.telegramLogin(payload)
+            checkActive()
             return handleLoginResponse(response.data.data)
         } finally {
             loading.value = false
@@ -167,9 +224,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const telegramOidcLogin = async (payload: { code: string; state: string }) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.telegramOidcCallback(payload)
+            checkActive()
             return handleLoginResponse(response.data.data)
         } finally {
             loading.value = false
@@ -177,9 +236,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const telegramMiniAppLogin = async (initData: string) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.telegramMiniAppLogin({ init_data: initData })
+            checkActive()
             return handleLoginResponse(response.data.data)
         } finally {
             loading.value = false
@@ -187,9 +248,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const googleLogin = async (credential: string) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.googleLogin({ credential })
+            checkActive()
             return handleLoginResponse(response.data.data)
         } finally {
             loading.value = false
@@ -197,9 +260,11 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const googleRedirectLogin = async () => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.googleRedirectExchange()
+            checkActive()
             return handleLoginResponse(response.data.data)
         } finally {
             loading.value = false
@@ -211,12 +276,14 @@ export const useUserAuthStore = defineStore('user-auth', () => {
     }
 
     const completeInviteRegistration = async (inviteCode: string) => {
+        const checkActive = beginAuthentication()
         loading.value = true
         try {
             const response = await userAuthAPI.completeInviteRegistration({
                 invite_ticket: inviteTicket.value,
                 invite_code: inviteCode,
             })
+            checkActive()
             clearInviteTicket()
             return handleLoginResponse(response.data.data)
         } finally {
@@ -251,17 +318,25 @@ export const useUserAuthStore = defineStore('user-auth', () => {
         const activeToken = token.value
         if (!activeToken) return false
 
-        const response = await userProfileAPI.revokeOtherSessions()
+        if (localStorage.getItem('user_token') !== activeToken) { syncStoredAuth(); return false }
+        const response = await userProfileAPI.revokeOtherSessions(activeToken)
         const replacement = response.data.data?.token
-        if (token.value !== activeToken || typeof replacement !== 'string' || !replacement) return false
-
-        setToken(replacement)
-        return true
+        return replaceSessionToken(activeToken, replacement)
     }
 
-    const logout = (redirect = '/auth/login') => {
-        clearAuth()
-        router.push(redirect)
+    const logout = async (redirect = '/auth/login') => {
+        const activeToken = token.value
+        if (!activeToken || localStorage.getItem('user_token') !== activeToken) {
+            syncStoredAuth()
+            return false
+        }
+        // Capture the actual credential before clearing it. A delayed response
+        // must never revoke or clear a later login in this or another tab.
+        const pending = userApi.post('/auth/logout', {}, {
+            headers: { Authorization: `Bearer ${activeToken}` }, silentBusinessError: true,
+        })
+        clearAuthForToken(activeToken, redirect)
+        try { await pending; return true } catch { return false }
     }
 
     return {
@@ -277,6 +352,7 @@ export const useUserAuthStore = defineStore('user-auth', () => {
         login,
         passkeyLogin,
         replaceSessionToken,
+        clearAuthForToken,
         verify2FA,
         clearChallenge,
         telegramLogin,

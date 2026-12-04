@@ -7,6 +7,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
 
@@ -151,6 +152,63 @@ type normalizedProductSKU struct {
 	AffiliateRatePercentSet bool // 请求是否携带该字段：未携带时保留 SKU 现有比例
 	IsActive                bool
 	SortOrder               int
+}
+
+// preserveSMSEntitlements uses the transaction's stored SKU metadata, not the
+// submitted fields, to prevent a generic editor from removing the protection.
+// Missing fields are preserved; explicit entitlement changes use the dedicated
+// package writer, which also updates the registered offer.
+func preserveSMSEntitlements(repo SKURepository, productID uint, fulfillment string, rows []normalizedProductSKU) error {
+	if repo == nil {
+		return nil
+	}
+	existing, err := repo.ListByProduct(productID, false)
+	if err != nil {
+		return err
+	}
+	for _, sku := range existing {
+		uses, mode, present, err := smscontract.ParseEntitlementSpec(sku.SpecValuesJSON)
+		if !present {
+			continue
+		}
+		if err != nil || fulfillment != constants.FulfillmentTypeManual {
+			return productcontract.ErrProductSMSManaged
+		}
+		found := false
+		for i := range rows {
+			row := &rows[i]
+			if row.ID != sku.ID {
+				continue
+			}
+			if row.SKUCode != sku.SKUCode {
+				return productcontract.ErrProductSMSManaged
+			}
+			spec := make(jsonmap.JSON, len(row.SpecValuesJSON)+2)
+			for key, value := range row.SpecValuesJSON {
+				spec[key] = value
+			}
+			if _, ok := spec["sms_receive_uses"]; !ok {
+				spec["sms_receive_uses"] = uses
+			}
+			if _, ok := spec["sms_receive_mode"]; !ok {
+				spec["sms_receive_mode"] = mode
+			}
+			gotUses, gotMode, _, err := smscontract.ParseEntitlementSpec(spec)
+			if err != nil || gotUses != uses || gotMode != mode {
+				return productcontract.ErrProductSMSManaged
+			}
+			// Canonicalize only these system fields. Price, inventory and normal
+			// customer-facing spec values retain the existing update semantics.
+			spec["sms_receive_uses"], spec["sms_receive_mode"] = uses, mode
+			row.SpecValuesJSON = spec
+			found = true
+			break
+		}
+		if !found {
+			return productcontract.ErrProductSMSManaged
+		}
+	}
+	return nil
 }
 
 // validateProductAffiliateRate 校验返利比例是否落在 0-100。

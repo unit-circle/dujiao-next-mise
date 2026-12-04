@@ -43,6 +43,7 @@ type OrderConfig struct {
 type SiteBrand struct {
 	SiteName string
 	SiteURL  string
+	SiteLogo string
 }
 
 // RegistrationEmailDomainPolicy 描述注册邮箱域名白名单策略。
@@ -353,7 +354,7 @@ func (s *Service) GetSiteCurrency(defaultValue string) (string, error) {
 	return normalizeSiteCurrency(raw), nil
 }
 
-// GetSiteBrand 获取站点品牌配置（brand.site_name / brand.site_url）
+// GetSiteBrand 获取站点品牌配置（brand.site_name / brand.site_url / brand.site_logo）
 func (s *Service) GetSiteBrand() (SiteBrand, error) {
 	if s == nil {
 		return SiteBrand{}, nil
@@ -376,6 +377,7 @@ func (s *Service) GetSiteBrand() (SiteBrand, error) {
 	return SiteBrand{
 		SiteName: normalizeSettingText(brand["site_name"]),
 		SiteURL:  strings.TrimRight(normalizeSettingText(brand["site_url"]), "/"),
+		SiteLogo: normalizeSettingText(brand["site_logo"]),
 	}, nil
 }
 

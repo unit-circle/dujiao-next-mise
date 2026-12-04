@@ -22,11 +22,15 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
+	teamdomain "github.com/dujiao-next/internal/modules/accountteam/domain"
+	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	productgormstore "github.com/dujiao-next/internal/modules/catalog/product/store/gormstore"
 	fulfillmentdomain "github.com/dujiao-next/internal/modules/fulfillment/domain"
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
 	userstore "github.com/dujiao-next/internal/modules/identity/user/infrastructure/gormstore"
+	refundapp "github.com/dujiao-next/internal/modules/order/application/refund"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	ordergormstore "github.com/dujiao-next/internal/modules/order/infrastructure/gormstore"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
@@ -48,6 +52,8 @@ import (
 	walletapp "github.com/dujiao-next/internal/modules/wallet/application"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
+	guestcashapp "github.com/dujiao-next/internal/modules/wallet/guestcash/application"
+	guestcashdomain "github.com/dujiao-next/internal/modules/wallet/guestcash/domain"
 	walletgormstore "github.com/dujiao-next/internal/modules/wallet/infrastructure/gormstore"
 )
 
@@ -68,6 +74,7 @@ func setupPaymentServiceWalletTest(t *testing.T) (*PaymentService, *gorm.DB) {
 		&walletdomain.Account{},
 		&walletdomain.Transaction{},
 		&walletdomain.RechargeOrder{},
+		&guestcashdomain.Credit{},
 		&paymentdomain.PaymentChannel{},
 		&paymentdomain.Payment{},
 		&settingsstore.SettingRecord{},
@@ -110,6 +117,7 @@ func setupPaymentServiceWalletTest(t *testing.T) (*PaymentService, *gorm.DB) {
 		WalletRepo:              walletRepo,
 		UserStore:               userstore.New(db),
 		WalletService:           walletSvc,
+		GuestCashRecorder:       guestcashapp.New(walletSvc),
 		SettingService:          settingsapp.NewService(settingsstore.New(db)),
 		ExpireMinutes:           15,
 		PaymentProviderRegistry: reg,
@@ -1292,6 +1300,9 @@ func createUnderpaidOrder(t *testing.T, db *gorm.DB, orderNo string, userID uint
 		WalletPaidAmount: money.FromDecimal(decimal.Zero), OnlinePaidAmount: money.FromDecimal(decimal.NewFromInt(total)),
 		RefundedAmount: money.FromDecimal(decimal.Zero), CreatedAt: now, UpdatedAt: now,
 	}
+	if userID == 0 {
+		order.GuestEmail = "guest-funds@example.test"
+	}
 	if err := db.Create(order).Error; err != nil {
 		t.Fatalf("create order failed: %v", err)
 	}
@@ -1417,7 +1428,7 @@ func TestSupersededPaymentUnderpaidDoesNotFulfillOrder(t *testing.T) {
 	}
 }
 
-// 游客订单没有钱包账户：同样不得履约，只留异常码等待人工处理。
+// 游客订单不得用欠款履约；已验证精确 CNY 付款同事务记录可认领债权。
 func TestUnderpaidGuestOrderIsNotFulfilled(t *testing.T) {
 	svc, db := setupPaymentServiceWalletTest(t)
 	channel := createUnderpaidChannel(t, db, svc, "Guest Underpaid Gateway", constants.PaymentChannelTypeWechat)
@@ -1452,6 +1463,28 @@ func TestUnderpaidGuestOrderIsNotFulfilled(t *testing.T) {
 	}
 	if reloadedOrder.Status != constants.OrderStatusPendingPayment || reloadedOrder.PaidAt != nil {
 		t.Fatalf("guest underpaid callback must not fulfill the order: %+v", reloadedOrder)
+	}
+	var credits []guestcashdomain.Credit
+	if err := db.Where("payment_id = ?", stale.ID).Find(&credits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(credits) != 1 || credits[0].Amount.StringFixed(2) != "10.00" || credits[0].GuestEmail != order.GuestEmail || credits[0].Status != guestcashdomain.Pending {
+		t.Fatalf("guest liability not recorded correctly: %+v", credits)
+	}
+	var accounts int64
+	if err := db.Model(&walletdomain.Account{}).Count(&accounts).Error; err != nil {
+		t.Fatal(err)
+	}
+	if accounts != 0 {
+		t.Fatal("guest payment created a shared user-zero wallet")
+	}
+	if _, err := svc.HandleCallback(PaymentCallbackInput{PaymentID: stale.ID, OrderNo: order.OrderNo, ChannelID: channel.ID, Status: constants.PaymentStatusSuccess, Amount: stale.Amount, Currency: "CNY", ProviderRef: "guest-underpaid-ref"}); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	db.Model(&guestcashdomain.Credit{}).Where("payment_id = ?", stale.ID).Count(&count)
+	if count != 1 {
+		t.Fatal("replayed payment duplicated guest credit")
 	}
 }
 
@@ -1876,5 +1909,255 @@ func TestManualConfirmWalletRechargeValidatesPaymentAndRecordsProviderRef(t *tes
 			}
 			assertWalletRechargeSuccessState(t, db, payment.ID, recharge.ID, recharge.UserID, recharge.Amount.Decimal)
 		})
+	}
+}
+
+// Team payment remains an actor-owned order, but wallet debits and refunds use
+// the immutable server-created payer snapshot. No provider is contacted.
+func TestTeamWalletPaymentAndRefundUseOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name, balance string
+		disabled      bool
+		channel       uint
+		wantPaid      bool
+		childRefund   bool
+	}{
+		{name: "paid and refund", balance: "100", wantPaid: true},
+		{name: "child refund", balance: "100", wantPaid: true, childRefund: true},
+		{name: "insufficient owner despite rich member", balance: "30"},
+		{name: "disabled after order", balance: "100", disabled: true},
+		{name: "online channel forbidden", balance: "100", channel: 999},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, db := setupPaymentServiceWalletTest(t)
+			sql, e := db.DB()
+			if e != nil {
+				t.Fatal(e)
+			}
+			sql.SetMaxOpenConns(1)
+			t.Cleanup(func() { sql.Close() })
+			if e = db.AutoMigrate(&teamdomain.Team{}, &teamdomain.Member{}, &teamdomain.Purchase{}, &teamdomain.AuditEntry{}, &orderdomain.OrderRefundRecord{}); e != nil {
+				t.Fatal(e)
+			}
+			now := time.Now()
+			owner := userdomain.User{Email: "owner@example.test", PasswordHash: "hash", Status: constants.UserStatusActive}
+			buyer := userdomain.User{Email: "member@example.test", PasswordHash: "hash", Status: constants.UserStatusActive}
+			for _, u := range []*userdomain.User{&owner, &buyer} {
+				if e = db.Create(u).Error; e != nil {
+					t.Fatal(e)
+				}
+			}
+			team := teamdomain.Team{OwnerID: owner.ID, Name: "Payment test"}
+			if e = db.Create(&team).Error; e != nil {
+				t.Fatal(e)
+			}
+			member := teamdomain.Member{TeamID: team.ID, UserID: buyer.ID, Email: buyer.Email, Status: "active", CanPurchase: true, SpendLimit: money.FromDecimal(decimal.NewFromInt(100)), Currency: "CNY", InvitationID: "test", AcceptedAt: &now}
+			if e = db.Create(&member).Error; e != nil {
+				t.Fatal(e)
+			}
+			for _, a := range []walletdomain.Account{{UserID: owner.ID, Balance: money.FromDecimal(decimal.RequireFromString(tc.balance))}, {UserID: buyer.ID, Balance: money.FromDecimal(decimal.NewFromInt(999))}} {
+				if e = db.Create(&a).Error; e != nil {
+					t.Fatal(e)
+				}
+			}
+			order := orderdomain.Order{OrderNo: "team-payment", UserID: buyer.ID, AccountTeamID: team.ID, Currency: "CNY", Status: constants.OrderStatusPendingPayment, TotalAmount: money.FromDecimal(decimal.NewFromInt(60)), CreatedAt: now, UpdatedAt: now}
+			e = db.Transaction(func(tx *gorm.DB) error {
+				if e := tx.Create(&order).Error; e != nil {
+					return e
+				}
+				_, e := teamstore.New(tx).ReservePurchase(teamcontract.ReserveInput{TeamID: team.ID, ActorUserID: buyer.ID, OrderID: order.ID, Currency: "CNY", Amount: order.TotalAmount, Now: now})
+				return e
+			})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if tc.disabled {
+				db.Model(&member).Update("status", "disabled")
+			}
+			result, e := svc.CreatePayment(CreatePaymentInput{OrderID: order.ID, ChannelID: tc.channel, UseBalance: false})
+			if tc.wantPaid {
+				if e != nil || result == nil || !result.OrderPaid {
+					t.Fatalf("payment %+v %v", result, e)
+				}
+			} else if e == nil {
+				t.Fatal("invalid team payment accepted")
+			}
+			assertBalance := func(uid uint, want string) {
+				t.Helper()
+				var a walletdomain.Account
+				if e := db.Where("user_id = ?", uid).Take(&a).Error; e != nil {
+					t.Fatal(e)
+				}
+				if !a.Balance.Decimal.Equal(decimal.RequireFromString(want)) {
+					t.Fatalf("user %d balance %s want %s", uid, a.Balance.String(), want)
+				}
+			}
+			assertBalance(buyer.ID, "999")
+			var txns []walletdomain.Transaction
+			db.Find(&txns)
+			if !tc.wantPaid {
+				assertBalance(owner.ID, tc.balance)
+				if len(txns) != 0 {
+					t.Fatal("failed payment left wallet ledger")
+				}
+				var stored orderdomain.Order
+				db.First(&stored, order.ID)
+				if stored.Status != constants.OrderStatusPendingPayment || !stored.WalletPaidAmount.Decimal.IsZero() {
+					t.Fatal("failed payment partially applied")
+				}
+				return
+			}
+			assertBalance(owner.ID, "40")
+			if len(txns) != 1 || txns[0].UserID != owner.ID || txns[0].OrderID == nil || *txns[0].OrderID != order.ID {
+				t.Fatalf("wrong payer ledger %+v", txns)
+			}
+			_, _ = svc.CreatePayment(CreatePaymentInput{OrderID: order.ID})
+			assertBalance(owner.ID, "40")
+			var n int64
+			db.Model(&walletdomain.Transaction{}).Count(&n)
+			if n != 1 {
+				t.Fatal("duplicate payment debited again")
+			}
+			// Revocation must block new purchases, never redirect a refund to the buyer.
+			db.Model(&member).Update("status", "disabled")
+			wr := walletgormstore.New(db)
+			ws := walletapp.NewService(walletapp.Options{Repository: wr, Transactions: wr})
+			refunds := refundapp.New(ordergormstore.New(db, "test-guest-credential-secret-with-32-bytes"), userstore.New(db), nil, nil, ws, nil)
+			refundOrderID := order.ID
+			if tc.childRefund {
+				child := orderdomain.Order{OrderNo: "team-child", UserID: buyer.ID, AccountTeamID: team.ID, ParentID: &order.ID, Currency: "CNY", Status: constants.OrderStatusPaid, TotalAmount: order.TotalAmount, PaidAt: &now, CreatedAt: now, UpdatedAt: now}
+				if e = db.Create(&child).Error; e != nil {
+					t.Fatal(e)
+				}
+				refundOrderID = child.ID
+			}
+			_, txn, _, e := refunds.AdminRefundToWallet(refundapp.AdminRefundToWalletInput{OrderID: refundOrderID, Amount: money.FromDecimal(decimal.NewFromInt(20))})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if txn.UserID != owner.ID {
+				t.Fatal("refund credited member")
+			}
+			assertBalance(owner.ID, "60")
+			assertBalance(buyer.ID, "999")
+			overview, e := teamstore.New(db).Overview(context.Background(), owner.ID, time.Now())
+			if e != nil {
+				t.Fatal(e)
+			}
+			if len(overview.Members) != 1 || overview.Members[0].UsedAmount.String() != "40.00" {
+				t.Fatalf("refunded quota not released: %+v", overview.Members)
+			}
+		})
+	}
+}
+
+type paidEntitlementHandlerFunc func(uint) error
+
+func (f paidEntitlementHandlerFunc) DeliverPaidOrder(id uint) error { return f(id) }
+
+func TestPaidEntitlementOnlineCallbackRunsAfterCommitAndDuplicateIsIgnored(t *testing.T) {
+	for _, deliveryFails := range []bool{false, true} {
+		name := "success"
+		if deliveryFails {
+			name = "delivery_retry_required"
+		}
+		t.Run(name, func(t *testing.T) {
+			svc, db := setupPaymentServiceWalletTest(t)
+			raw, err := db.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = raw.Close() })
+			channel := createUnderpaidChannel(t, db, svc, "Entitlement Callback", constants.PaymentChannelTypeWechat)
+			order := createUnderpaidOrder(t, db, "ENTITLEMENT-CALLBACK", 0, 15)
+			created, err := svc.CreatePayment(CreatePaymentInput{OrderID: order.ID, ChannelID: channel.ID, Context: context.Background()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			svc.PaidEntitlements = paidEntitlementHandlerFunc(func(id uint) error {
+				calls++
+				if id != order.ID {
+					t.Fatalf("delivered order %d, want %d", id, order.ID)
+				}
+				// 单连接下这里可读到已提交状态，证明权益签发不嵌套在支付事务里。
+				var paidOrder orderdomain.Order
+				var paidPayment paymentdomain.Payment
+				if err := db.First(&paidOrder, id).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.First(&paidPayment, created.Payment.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				if paidOrder.PaidAt == nil || paidOrder.Status != constants.OrderStatusPaid || paidPayment.Status != constants.PaymentStatusSuccess {
+					t.Fatalf("delivery saw uncommitted payment: order=%s payment=%s", paidOrder.Status, paidPayment.Status)
+				}
+				if deliveryFails {
+					return errors.New("local entitlement unavailable")
+				}
+				return nil
+			})
+			input := PaymentCallbackInput{PaymentID: created.Payment.ID, OrderNo: order.OrderNo, ChannelID: channel.ID, Status: constants.PaymentStatusSuccess, Amount: created.Payment.Amount, Currency: "CNY", ProviderRef: "entitlement-provider-reference"}
+			for i := 0; i < 2; i++ {
+				paid, err := svc.HandleCallback(input)
+				if err != nil || paid == nil || paid.Status != constants.PaymentStatusSuccess {
+					t.Fatalf("committed callback changed: payment=%+v error=%v", paid, err)
+				}
+			}
+			if calls != 1 {
+				t.Fatalf("entitlement callbacks = %d, want 1", calls)
+			}
+		})
+	}
+}
+
+func TestPaidEntitlementWalletPaymentRunsAfterDebitCommit(t *testing.T) {
+	svc, db := setupPaymentServiceWalletTest(t)
+	raw, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = raw.Close() })
+	user := &userdomain.User{Email: "entitlement-wallet@example.test", PasswordHash: "hash", Status: constants.UserStatusActive}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&walletdomain.Account{UserID: user.ID, Balance: money.FromDecimal(decimal.NewFromInt(15))}).Error; err != nil {
+		t.Fatal(err)
+	}
+	order := createUnderpaidOrder(t, db, "ENTITLEMENT-WALLET", user.ID, 15)
+	calls := 0
+	svc.PaidEntitlements = paidEntitlementHandlerFunc(func(id uint) error {
+		calls++
+		var paidOrder orderdomain.Order
+		if err := db.First(&paidOrder, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if paidOrder.PaidAt == nil || paidOrder.Status != constants.OrderStatusPaid || walletBalance(t, db, user.ID) != "0.00" {
+			t.Fatal("delivery happened before wallet debit committed")
+		}
+		return nil
+	})
+	if _, err := svc.CreatePayment(CreatePaymentInput{OrderID: order.ID, UseBalance: true, Context: context.Background()}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("entitlement callbacks = %d, want 1", calls)
+	}
+}
+
+func TestPaidEntitlementNotIssuedForFailedCallback(t *testing.T) {
+	svc, db := setupPaymentServiceWalletTest(t)
+	channel := createUnderpaidChannel(t, db, svc, "Entitlement Failure", constants.PaymentChannelTypeWechat)
+	order := createUnderpaidOrder(t, db, "ENTITLEMENT-FAILED", 0, 15)
+	created, err := svc.CreatePayment(CreatePaymentInput{OrderID: order.ID, ChannelID: channel.ID, Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.PaidEntitlements = paidEntitlementHandlerFunc(func(uint) error { t.Fatal("issued an entitlement without successful payment"); return nil })
+	if _, err := svc.HandleCallback(PaymentCallbackInput{PaymentID: created.Payment.ID, OrderNo: order.OrderNo, ChannelID: channel.ID, Status: constants.PaymentStatusFailed, Amount: created.Payment.Amount, Currency: "CNY"}); err != nil {
+		t.Fatal(err)
 	}
 }

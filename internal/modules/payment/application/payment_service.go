@@ -17,6 +17,7 @@ import (
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	walletapp "github.com/dujiao-next/internal/modules/wallet/application"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
+	guestcashcontract "github.com/dujiao-next/internal/modules/wallet/guestcash/contract"
 
 	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
@@ -48,22 +49,25 @@ var (
 
 // PaymentService 支付服务
 type PaymentService struct {
-	orderRepo               ordercontract.Store
-	productRepo             productcontract.Repository
-	productSKURepo          productcontract.SKURepository
-	paymentRepo             paymentcontract.Store
-	channelRepo             paymentcontract.ChannelStore
-	walletRepo              walletcontract.Repository
-	userRepo                usercontract.Store
-	userOAuthIdentityRepo   externalidentitycontract.Store
-	queue                   paymentcontract.Queue
-	walletSvc               *walletapp.Service
-	settingService          *settingsapp.Service
-	defaultEmailConfig      config.EmailConfig
-	expireMinutes           int
-	affiliateSvc            AffiliatePaymentLifecycle
-	notificationSvc         notificationcontract.NotificationEnqueuer
-	procurementSvc          ProcurementCreator
+	orderRepo             ordercontract.Store
+	productRepo           productcontract.Repository
+	productSKURepo        productcontract.SKURepository
+	paymentRepo           paymentcontract.Store
+	channelRepo           paymentcontract.ChannelStore
+	walletRepo            walletcontract.Repository
+	userRepo              usercontract.Store
+	userOAuthIdentityRepo externalidentitycontract.Store
+	queue                 paymentcontract.Queue
+	walletSvc             *walletapp.Service
+	guestCashRecorder     guestcashcontract.Recorder
+	settingService        *settingsapp.Service
+	defaultEmailConfig    config.EmailConfig
+	expireMinutes         int
+	affiliateSvc          AffiliatePaymentLifecycle
+	notificationSvc       notificationcontract.NotificationEnqueuer
+	procurementSvc        ProcurementCreator
+	// PaidEntitlements is wired by the composition root before serving requests.
+	PaidEntitlements        PaidEntitlementHandler
 	downstreamCallbackSvc   DownstreamCallbackEnqueuer
 	memberLevelSvc          MemberLevelProgressor
 	paymentProviderRegistry paymentcontract.GatewayRegistry
@@ -98,6 +102,12 @@ func (s *PaymentService) SetProcurementService(svc ProcurementCreator) {
 	s.procurementSvc = svc
 }
 
+// PaidEntitlementHandler delivers locally managed entitlements after payment commits.
+// Implementations must be idempotent and must not initiate an external charge.
+type PaidEntitlementHandler interface {
+	DeliverPaidOrder(orderID uint) error
+}
+
 // SetDownstreamCallbackService 设置下游回调服务（解决循环依赖）
 func (s *PaymentService) SetDownstreamCallbackService(svc DownstreamCallbackEnqueuer) {
 	s.downstreamCallbackSvc = svc
@@ -120,6 +130,7 @@ type PaymentServiceOptions struct {
 	ExternalIdentityStore   externalidentitycontract.Store
 	Queue                   paymentcontract.Queue
 	WalletService           *walletapp.Service
+	GuestCashRecorder       guestcashcontract.Recorder
 	SettingService          *settingsapp.Service
 	DefaultEmailConfig      config.EmailConfig
 	ExpireMinutes           int
@@ -142,6 +153,7 @@ func NewPaymentService(opts PaymentServiceOptions) *PaymentService {
 		userOAuthIdentityRepo:   opts.ExternalIdentityStore,
 		queue:                   opts.Queue,
 		walletSvc:               opts.WalletService,
+		guestCashRecorder:       opts.GuestCashRecorder,
 		settingService:          opts.SettingService,
 		defaultEmailConfig:      opts.DefaultEmailConfig,
 		expireMinutes:           opts.ExpireMinutes,

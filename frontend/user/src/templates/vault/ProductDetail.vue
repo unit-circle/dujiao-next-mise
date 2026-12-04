@@ -3,6 +3,7 @@
   <MiseProductDetail v-else-if="product && miseAvailable" :product="product" :skus="activeSkus"
     :selected-sku="selectedSku" v-model:selected-sku-id="selectedSkuId" v-model:quantity="quantity"
     :images="images" :sku-label="skuDisplayText" :can-purchase="canPurchase" :warning="purchaseWarning"
+    :code-price="detailPrice.final" :wholesale-rules="selectedSkuWholesaleRules" :wholesale-tier-label="formatWholesaleTier"
     :direct-available="miseDirectAvailable" :direct-loading="miseDirectLoading" :direct-error="miseDirectError" @buy="buyNow" @cart="addToCart" />
   <div v-else class="mx-auto w-full max-w-[1180px] px-6 pb-6">
     <!-- Loading -->
@@ -53,8 +54,8 @@
           <div class="mb-1.5 flex flex-wrap gap-2">
             <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-semibold" :class="stockPillTone">{{ getStockStatusLabel(product) }}</span>
             <span class="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--teal-soft)] px-2.5 py-1 text-[12.5px] font-semibold text-[color:var(--teal-strong)]">
-              <component :is="product.fulfillment_type === 'auto' ? Zap : Pencil" class="h-3.5 w-3.5" />
-              {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+              <component :is="displayFulfillmentType(product) === 'auto' ? Zap : Pencil" class="h-3.5 w-3.5" />
+              {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
             </span>
             <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-semibold" :class="product.purchase_type === 'guest' ? 'bg-[color:var(--gold-soft)] text-[color:var(--gold-strong)]' : 'bg-[color:var(--teal-soft)] text-[color:var(--teal-strong)]'">
               <component :is="product.purchase_type === 'guest' ? UserPlus : Lock" class="h-3.5 w-3.5" />
@@ -175,6 +176,7 @@
           <div v-if="purchaseWarning" class="my-3.5 rounded-sm bg-warning/10 px-3.5 py-2.5 text-sm font-semibold text-warning">{{ purchaseWarning }}</div>
 
           <!-- 操作 -->
+          <SmsCapacityLabel :product="product" class="mt-4" />
           <div ref="purchaseActionsRef" class="mt-[18px] flex flex-wrap gap-3">
             <Button v-if="requiresLogin" class="h-12 w-full rounded-full text-[17px] font-bold" @click="goLogin">{{ t('productDetail.loginToBuy') }}</Button>
             <template v-else>
@@ -188,13 +190,14 @@
           </div>
 
           <div class="mt-4 flex items-center gap-3 rounded-md bg-[color:var(--teal-soft)] px-[18px] py-3.5 text-[color:var(--teal-strong)]">
-            <component :is="product.fulfillment_type === 'manual' ? Pencil : TicketCheck" class="h-[22px] w-[22px] flex-none" />
-            <span class="text-sm font-semibold">{{ product.fulfillment_type === 'manual' ? t('productDetail.deliveryReassuranceManual') : t('productDetail.deliveryReassurance') }}</span>
+            <component :is="displayFulfillmentType(product) === 'manual' ? Pencil : TicketCheck" class="h-[22px] w-[22px] flex-none" />
+            <span class="text-sm font-semibold">{{ displayFulfillmentType(product) === 'manual' ? t('productDetail.deliveryReassuranceManual') : t('productDetail.deliveryReassurance') }}</span>
           </div>
         </div>
       </section>
 
       <!-- 描述 / 详情 -->
+      <ProductRefundPolicy :product="product" class="mt-6" />
       <section v-if="getLocalizedText(product.description) || product.content" class="py-9">
         <div class="mb-[22px] mt-3 flex gap-[26px] border-b-2">
           <span class="-mb-0.5 border-b-[3px] border-primary py-3.5 text-base font-bold text-foreground">{{ t('productDetail.details') }}</span>
@@ -255,6 +258,10 @@
 </template>
 
 <script setup lang="ts">
+import SmsCapacityLabel from "@/components/SmsCapacityLabel.vue"
+import ProductRefundPolicy from '../../components/ProductRefundPolicy.vue'
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 import MiseProductDetail from '../../components/MiseProductDetail.vue'
 import MiseProductSkeleton from '../../components/MiseProductSkeleton.vue'
 import { computed, onUnmounted, ref } from 'vue'
@@ -299,7 +306,7 @@ const {
   activeSkus, selectedSku,
   selectedSkuMemberPrice, hasMemberPrice,
   hasSelectedSkuWholesalePrice, selectedSkuWholesaleFinalIsMember, selectedSkuWholesaleFinalPrice,
-  selectedSkuWholesaleRules,
+  detailPrice, selectedSkuWholesaleRules,
   selectedSkuPromotionPrice, selectedSkuPromotionFinalIsMember, selectedSkuPromotionFinalPrice,
   showSelectedSkuMemberBadge,
   isSkuPurchasable, skuDisplayText, skuStockText,

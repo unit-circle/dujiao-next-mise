@@ -44,6 +44,8 @@
 
       <div v-else class="space-y-5">
         <MiseDeliveryStatus :order-no="order.order_no" />
+        <SmsOrderAccess :order="order" />
+        <OrderAfterSaleAccess :order="order" />
         <!-- 订单总览头卡 -->
         <section class="atelier-card rounded-[16px] bg-card p-5 md:p-6">
           <div class="flex flex-col justify-between gap-4 md:flex-row md:items-center">
@@ -119,6 +121,8 @@
 </template>
 
 <script setup lang="ts">
+import SmsOrderAccess from "@/components/SmsOrderAccess.vue"
+import OrderAfterSaleAccess from "@/components/OrderAfterSaleAccess.vue"
 import MiseDeliveryStatus from "@/components/MiseDeliveryStatus.vue"
 import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'

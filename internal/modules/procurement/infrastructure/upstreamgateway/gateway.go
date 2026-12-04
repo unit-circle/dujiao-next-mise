@@ -95,11 +95,45 @@ func (s *session) GetOrder(ctx context.Context, orderID uint) (*procurementcontr
 		OrderID: detail.OrderID, OrderNo: detail.OrderNo, Status: detail.Status,
 		Amount: detail.Amount, RefundedAmount: detail.RefundedAmount,
 		Currency: detail.Currency, RefundRecords: detail.RefundRecords,
+		RefundState: detail.RefundState, RefundUntil: detail.RefundUntil, RefundClosedAt: detail.RefundClosedAt,
 	}
 	if detail.Fulfillment != nil {
 		result.Fulfillment = fromUpstreamFulfillment(detail.Fulfillment)
 	}
 	return result, nil
+}
+
+func (s *session) GetSupplierRefund(ctx context.Context, id uint) (*procurementcontract.SupplierRefundOrder, error) {
+	a, ok := s.adapter.(upstream.SupplierRefundAdapter)
+	if !ok {
+		return nil, procurementcontract.ErrSupplierRefundUnsupported
+	}
+	detail, err := a.GetSupplierRefund(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return mapSupplierRefund(detail), nil
+}
+
+func (s *session) RequestSupplierRefund(ctx context.Context, id uint, key string) (*procurementcontract.SupplierRefundOrder, error) {
+	a, ok := s.adapter.(upstream.SupplierRefundAdapter)
+	if !ok {
+		return nil, procurementcontract.ErrSupplierRefundUnsupported
+	}
+	detail, err := a.RequestSupplierRefund(ctx, id, key)
+	if err != nil {
+		return nil, err
+	}
+	return mapSupplierRefund(detail), nil
+}
+
+func mapSupplierRefund(d *upstream.SupplierRefundDetail) *procurementcontract.SupplierRefundOrder {
+	if d == nil {
+		return nil
+	}
+	return &procurementcontract.SupplierRefundOrder{OrderID: d.OrderID, OrderNo: d.OrderNo,
+		State: d.State, OrderStatus: d.OrderStatus, FulfillmentMode: d.FulfillmentMode, External: d.External,
+		RefundUntil: d.RefundUntil, RefundClosedAt: d.RefundClosedAt}
 }
 
 func (s *session) CancelOrder(ctx context.Context, orderID uint) error {

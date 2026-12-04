@@ -1,6 +1,7 @@
 package application
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
+	guestcashcontract "github.com/dujiao-next/internal/modules/wallet/guestcash/contract"
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/shared/jsonmap"
@@ -421,7 +423,8 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 // creditUnderpaidToWallet 把"支付成功但金额不足以履约订单"的款项转入用户余额。
 //
 // 订单保持待支付，用户可以用这笔余额补齐后重新发起支付；商家既不发货也不吞款。
-// 以支付 ID 为幂等键，重复回调不会重复入账。游客订单没有钱包账户，只留异常码等待人工处理。
+// 以支付 ID 为幂等键，重复回调不会重复入账。精确 CNY 游客款项在同一事务中
+// 记为待邮箱认领的债权；缺少币种/手续费证据的旧支付仍保留异常供人工核对。
 func (s *PaymentService) creditUnderpaidToWallet(
 	tx paymentcontract.Transaction,
 	order *orderdomain.Order,
@@ -439,13 +442,41 @@ func (s *PaymentService) creditUnderpaidToWallet(
 		"covered_amount", coveredAmount.String(),
 		"required_amount", requiredAmount.String(),
 	)
-	if s.walletSvc == nil || order.UserID == 0 || !coveredAmount.IsPositive() {
+	if order.UserID == 0 {
+		if s.guestCashRecorder == nil || payment.PaidAt == nil || order.ParentID != nil {
+			return ErrPaymentUpdateFailed
+		}
+		tenant := uint(0)
+		if order.ResellerID != nil {
+			tenant = *order.ResellerID
+		}
+		_, hasRate := payment.ProviderPayload["exchange_rate"]
+		_, hasOriginal := payment.ProviderPayload["original_amount"]
+		_, err := s.guestCashRecorder.Record(tx.GuestCash(), guestcashcontract.Evidence{
+			PaymentID: payment.ID, OrderID: order.ID, TenantID: tenant, OrderUserID: order.UserID, TeamID: order.AccountTeamID,
+			GuestEmail: order.GuestEmail, Status: payment.Status, ExceptionCode: payment.ExceptionCode,
+			OrderCurrency: order.Currency, PaymentCurrency: payment.Currency, PaymentAmount: payment.Amount,
+			FeeAmount: payment.FeeAmount, FeePolicy: payment.FeePolicy, CoveredAmount: money.FromDecimal(coveredAmount),
+			RequiredAmount: money.FromDecimal(requiredAmount), ProviderRef: payment.ProviderRef, PaidAt: *payment.PaidAt,
+			HasExchangeSnapshot: hasRate || hasOriginal,
+		}, time.Now().UTC())
+		if errors.Is(err, guestcashcontract.ErrUnsupported) {
+			log.Warnw("payment_callback_guest_cash_manual_review_required")
+			return nil
+		}
+		return err
+	}
+	if s.walletSvc == nil || !coveredAmount.IsPositive() {
 		log.Warnw("payment_callback_underpaid_credit_skipped", "user_id", order.UserID)
 		return nil
 	}
+	payer, err := orderapp.TrustedWalletPayer(tx, order)
+	if err != nil {
+		return err
+	}
 	orderID := order.ID
 	if _, _, err := s.walletSvc.CreditInTransaction(tx.Wallets(), walletcontract.CreditInput{
-		UserID:    order.UserID,
+		UserID:    payer,
 		Amount:    money.FromDecimal(coveredAmount),
 		Currency:  order.Currency,
 		Type:      constants.WalletTxnTypeOrderUnderpaidCredit,
@@ -483,6 +514,9 @@ func (s *PaymentService) markOrderPaid(tx paymentcontract.Transaction, order *or
 	}
 	if !orderapp.IsTransitionAllowed(order.Status, constants.OrderStatusPaid) {
 		return orderapp.ErrOrderStatusInvalid
+	}
+	if err := orderapp.CommitSMSCapacity(tx, order); err != nil {
+		return err
 	}
 	orderRepo := tx.Orders()
 	productRepo := tx.Products()

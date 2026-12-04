@@ -23,6 +23,8 @@ type AdminRefundToWalletInput struct {
 	OrderID uint
 	Amount  money.Amount
 	Remark  string
+	// IdempotencyKey is set only by the trusted after-sales worker.
+	IdempotencyKey string
 }
 
 // AdminRefundToWallet executes the order refund workflow and delegates only
@@ -41,6 +43,22 @@ func (s *Service) AdminRefundToWallet(
 	if s == nil || s.wallets == nil {
 		return nil, nil, nil, walletcontract.ErrAccountNotFound
 	}
+	if s.orderStore == nil {
+		return nil, nil, nil, ErrOrderFetchFailed
+	}
+	if input.IdempotencyKey == "" {
+		if err := s.checkEntitlementRefundAllowed(input.OrderID); err != nil {
+			return nil, nil, nil, err
+		}
+	} else {
+		guard, ok := s.entitlementRefundGuard.(ApprovedEntitlementRefundGuard)
+		if !ok || !strings.HasPrefix(input.IdempotencyKey, "aftersales:") || len(input.IdempotencyKey) > 100 {
+			return nil, nil, nil, ErrOrderStatusInvalid
+		}
+		if err := guard.CheckApprovedRefund(input.OrderID, input.IdempotencyKey, input.Amount); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 
 	remark := strings.TrimSpace(input.Remark)
 	walletRemark := remark
@@ -48,6 +66,9 @@ func (s *Service) AdminRefundToWallet(
 		walletRemark = "管理员退款到余额"
 	}
 	reference := fmt.Sprintf("order:%d:admin_refund:%d", input.OrderID, time.Now().UnixNano())
+	if input.IdempotencyKey != "" {
+		reference = input.IdempotencyKey
+	}
 	var (
 		transactionResult  *walletdomain.Transaction
 		refundRecordResult *orderdomain.OrderRefundRecord
@@ -72,6 +93,23 @@ func (s *Service) AdminRefundToWallet(
 			return ErrOrderNotFound
 		}
 		order := *locked
+		if input.IdempotencyKey != "" {
+			existing, err := tx.Wallets().Wallets().GetTransactionByReference(reference)
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				payer, err := orderapp.TrustedWalletPayer(tx, &order)
+				if err != nil {
+					return err
+				}
+				if existing.OrderID == nil || *existing.OrderID != order.ID || existing.UserID != payer || !existing.Amount.Decimal.Equal(amount) || existing.Currency != order.Currency || existing.Type != constants.WalletTxnTypeAdminRefund || existing.Direction != constants.WalletTxnDirectionIn {
+					return ErrOrderStatusInvalid
+				}
+				transactionResult = existing
+				return nil
+			}
+		}
 		if order.UserID == 0 {
 			return walletcontract.ErrNotSupportedForGuest
 		}
@@ -79,7 +117,7 @@ func (s *Service) AdminRefundToWallet(
 			return ErrOrderStatusInvalid
 		}
 		now := time.Now()
-		if settingsapp.IsOrderRefundWindowExpired(order.CreatedAt, order.PaidAt, config.MaxRefundDays, now) {
+		if input.IdempotencyKey == "" && settingsapp.IsOrderRefundWindowExpired(order.CreatedAt, order.PaidAt, config.MaxRefundDays, now) {
 			return ErrOrderRefundExpired
 		}
 		if order.TotalAmount.Decimal.LessThanOrEqual(decimal.Zero) {
@@ -94,10 +132,14 @@ func (s *Service) AdminRefundToWallet(
 			return err
 		}
 
+		payer, err := orderapp.TrustedWalletPayer(tx, &order)
+		if err != nil {
+			return err
+		}
 		_, transaction, err := s.wallets.CreditInTransaction(
 			tx.Wallets(),
 			walletcontract.CreditInput{
-				UserID:    order.UserID,
+				UserID:    payer,
 				Amount:    money.FromDecimal(amount),
 				Currency:  order.Currency,
 				Type:      constants.WalletTxnTypeAdminRefund,

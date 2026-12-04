@@ -2,7 +2,13 @@ package migrations
 
 import (
 	"github.com/dujiao-next/internal/constants"
+	accountteamdomain "github.com/dujiao-next/internal/modules/accountteam/domain"
+	afterdomain "github.com/dujiao-next/internal/modules/aftersales/domain"
+	smsreceivedomain "github.com/dujiao-next/internal/modules/smsreceive/domain"
+	guestcashdomain "github.com/dujiao-next/internal/modules/wallet/guestcash/domain"
+	walletwithdrawdomain "github.com/dujiao-next/internal/modules/wallet/withdrawal/domain"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
+	commissiontransferdomain "github.com/dujiao-next/internal/workflows/commissiontransfer/domain"
 	"gorm.io/gorm"
 
 	affiliatedomain "github.com/dujiao-next/internal/modules/affiliate/domain"
@@ -26,9 +32,11 @@ import (
 	invitecodedomain "github.com/dujiao-next/internal/modules/identity/invitecode/domain"
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
 	passkeydomain "github.com/dujiao-next/internal/modules/identity/userauth/passkey/domain"
+	sessiondomain "github.com/dujiao-next/internal/modules/identity/userauth/session/domain"
 	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
 	notificationdomain "github.com/dujiao-next/internal/modules/notification/domain"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	guestclaimdomain "github.com/dujiao-next/internal/modules/order/guestclaim/domain"
 	orderriskcontract "github.com/dujiao-next/internal/modules/orderrisk/contract"
 	orderriskdomain "github.com/dujiao-next/internal/modules/orderrisk/domain"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
@@ -45,12 +53,20 @@ import (
 // AutoMigrate owns the application-wide schema registry and ordered data migrations.
 func AutoMigrate() error {
 	db := gormdb.DB
+	if err := db.AutoMigrate(&afterdomain.Request{}, &afterdomain.Audit{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(smsreceivedomain.MigrationModels()...); err != nil {
+		return err
+	}
 	if err := db.AutoMigrate(
 		&admindomain.Admin{},
 		&adminapitokendomain.Token{},
 		&userdomain.User{},
 		&passkeydomain.Credential{},
 		&passkeydomain.Ceremony{},
+		&sessiondomain.Session{},
+		&sessiondomain.LegacyGate{},
 		&externalidentitydomain.Identity{},
 		&invitecodedomain.InviteCode{},
 		&affiliatedomain.Profile{},
@@ -66,6 +82,16 @@ func AutoMigrate() error {
 		&auditlogdomain.AdminLoginLog{},
 		&emailverificationdomain.Code{},
 		&orderdomain.Order{},
+		&guestclaimdomain.Challenge{},
+		&guestcashdomain.Credit{},
+		&accountteamdomain.Team{},
+		&accountteamdomain.Member{},
+		&accountteamdomain.Purchase{},
+		&accountteamdomain.AuditEntry{},
+		&walletwithdrawdomain.Withdrawal{},
+		&walletwithdrawdomain.Receipt{},
+		&walletwithdrawdomain.UserState{},
+		&commissiontransferdomain.Receipt{},
 		&orderdomain.OrderItem{},
 		&orderdomain.OrderRefundRecord{},
 		&orderriskdomain.LockKey{},

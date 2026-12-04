@@ -4,7 +4,9 @@ import (
 	"strconv"
 	"strings"
 
+	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
 
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
 
@@ -130,4 +132,65 @@ func applyManualStockByItems(
 		}
 	}
 	return nil
+}
+
+type smsCapacityTransaction interface {
+	SMSCapacity() smscontract.SalesTransaction
+}
+
+func smsCapacityInput(o *orderdomain.Order) (smscontract.CapacityOrder, error) {
+	in := smscontract.CapacityOrder{OrderID: o.ID, UserID: o.UserID, ExpiresAt: o.ExpiresAt}
+	for _, i := range o.Items {
+		uses, mode, present, e := smscontract.ParseEntitlementSpec(i.SKUSnapshotJSON["spec_values"])
+		if e != nil {
+			return in, e
+		}
+		if !present {
+			continue
+		}
+		in.Items = append(in.Items, smscontract.PaidItem{ProductID: i.ProductID, SKUID: i.SKUID, Quantity: i.Quantity, Uses: uses, Mode: mode})
+	}
+	return in, nil
+}
+
+func applySMSCapacity(tx ordercontract.Transaction, o *orderdomain.Order, action string) error {
+	if len(o.Children) > 0 {
+		for i := range o.Children {
+			if e := applySMSCapacity(tx, &o.Children[i], action); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	in, e := smsCapacityInput(o)
+	if e != nil {
+		return e
+	}
+	if len(in.Items) == 0 {
+		return nil
+	}
+	uow, ok := tx.(smsCapacityTransaction)
+	if !ok || uow.SMSCapacity() == nil {
+		return smscontract.ErrCapacityUnavailable
+	}
+	store := uow.SMSCapacity()
+	switch action {
+	case "reserve":
+		return store.ReserveOrder(in)
+	case "release":
+		return store.ReleaseOrder(o.ID)
+	case "commit":
+		return store.CommitOrder(o.ID)
+	}
+	return smscontract.ErrInvalid
+}
+
+func ReserveSMSCapacity(tx ordercontract.Transaction, o *orderdomain.Order) error {
+	return applySMSCapacity(tx, o, "reserve")
+}
+func ReleaseSMSCapacity(tx ordercontract.Transaction, o *orderdomain.Order) error {
+	return applySMSCapacity(tx, o, "release")
+}
+func CommitSMSCapacity(tx ordercontract.Transaction, o *orderdomain.Order) error {
+	return applySMSCapacity(tx, o, "commit")
 }

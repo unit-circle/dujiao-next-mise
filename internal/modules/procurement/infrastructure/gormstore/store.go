@@ -62,6 +62,31 @@ func (s *Store) Create(order *procurementdomain.Order) error {
 	return s.db.Omit(clause.Associations).Create(order).Error
 }
 
+func (s *Store) ClaimSupplierRefund(order *procurementdomain.Order, requestKey string, now time.Time) (bool, error) {
+	result := s.db.Model(&procurementdomain.Order{}).
+		Where("id = ? AND connection_id = ? AND upstream_order_id = ? AND upstream_order_no = ? AND local_order_id = ?", order.ID, order.ConnectionID, order.UpstreamOrderID, order.UpstreamOrderNo, order.LocalOrderID).
+		Where("deleted_at IS NULL AND supplier_refund_attempted_at IS NULL AND supplier_refund_order_status = ? AND supplier_refund_state = ?", "DELIVERED", "NONE").
+		Where("supplier_refund_closed_at IS NULL AND supplier_refund_until > ?", now).
+		Updates(map[string]interface{}{"supplier_refund_request_key": requestKey, "supplier_refund_attempted_at": now})
+	return result.RowsAffected == 1, result.Error
+}
+
+func (s *Store) SaveSupplierRefund(id uint, detail *procurementcontract.SupplierRefundOrder, now time.Time) error {
+	// A slow earlier response must never downgrade a confirmed or rejected refund.
+	query := s.db.Model(&procurementdomain.Order{}).Where("id = ? AND deleted_at IS NULL", id).
+		Where("upstream_order_id = ? AND upstream_order_no = ?", detail.OrderID, detail.OrderNo).
+		Where("supplier_refund_order_status <> ? OR ? = ?", "REFUNDED", detail.OrderStatus, "REFUNDED")
+	if detail.State == "NONE" {
+		query = query.Where("supplier_refund_state IN ?", []string{"", "NONE"})
+	}
+	if detail.State == "REQUESTED" {
+		query = query.Where("supplier_refund_state NOT IN ?", []string{"APPROVED", "DECLINED"})
+	}
+	return query.Updates(map[string]interface{}{"supplier_refund_state": detail.State,
+		"supplier_refund_order_status": detail.OrderStatus, "supplier_refund_until": detail.RefundUntil,
+		"supplier_refund_closed_at": detail.RefundClosedAt, "supplier_refund_checked_at": now}).Error
+}
+
 func (s *Store) UpdateStatus(id uint, fromStatus, toStatus string, updates map[string]interface{}) (bool, error) {
 	if updates == nil {
 		updates = map[string]interface{}{}

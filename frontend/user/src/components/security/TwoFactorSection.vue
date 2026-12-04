@@ -1,15 +1,7 @@
 <template>
-  <div class="rounded-2xl border bg-card p-7 shadow-sm">
-    <div class="mb-4 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-      <div>
-        <h3 class="text-lg font-bold text-foreground">{{ t('personalCenter.security.twofa.title') }}</h3>
-        <p class="mt-1 text-sm text-muted-foreground">{{ t('personalCenter.security.twofa.subtitle') }}</p>
-      </div>
-      <Badge :variant="status?.enabled ? 'success' : 'neutral'" size="sm">
-        {{ status?.enabled ? t('personalCenter.security.twofa.statusEnabled') : t('personalCenter.security.twofa.statusDisabled') }}
-      </Badge>
-    </div>
-
+  <SecuritySectionCard section="totp" :title="t('personalCenter.security.twofa.title')" :description="t('personalCenter.security.twofa.subtitle')" :icon="ShieldCheck"
+    :status="status ? t(status.enabled ? 'personalCenter.security.twofa.statusEnabled' : 'personalCenter.security.twofa.statusDisabled') : t(alert ? 'common.error' : 'common.loading')"
+    :tone="status?.enabled ? 'success' : 'neutral'">
     <Alert v-if="alert" class="mb-4" :variant="pageAlertVariant(alert.level)" :class="pageAlertToneClass(alert.level)">
       <AlertDescription>{{ alert.message }}</AlertDescription>
     </Alert>
@@ -172,7 +164,7 @@
         </div>
       </div>
     </div>
-  </div>
+  </SecuritySectionCard>
 </template>
 
 <script setup lang="ts">
@@ -183,7 +175,8 @@ import { userTotpAPI } from '../../api/auth'
 import { useUserAuthStore } from '../../stores/userAuth'
 import { pageAlertVariant, pageAlertToneClass, type PageAlert } from '../../utils/alerts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import { ShieldCheck } from 'lucide-vue-next'
+import SecuritySectionCard from './SecuritySectionCard.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 

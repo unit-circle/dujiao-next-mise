@@ -25,14 +25,18 @@ type miseQuote struct {
 }
 
 type miseOrder struct {
-	ID              string `json:"id"`
-	QuoteID         string `json:"quoteId"`
-	SKUID           string `json:"skuId"`
-	Quantity        int    `json:"quantity"`
-	Total           string `json:"total"`
-	Currency        string `json:"currency"`
-	Status          string `json:"status"`
-	FulfillmentMode string `json:"fulfillmentMode"`
+	ID              string     `json:"id"`
+	QuoteID         string     `json:"quoteId"`
+	SKUID           string     `json:"skuId"`
+	Quantity        int        `json:"quantity"`
+	Total           string     `json:"total"`
+	Currency        string     `json:"currency"`
+	Status          string     `json:"status"`
+	FulfillmentMode string     `json:"fulfillmentMode"`
+	External        bool       `json:"external"`
+	RefundState     string     `json:"refundState"`
+	RefundUntil     *time.Time `json:"refundUntil"`
+	RefundClosedAt  *time.Time `json:"refundClosedAt"`
 }
 
 func miseUUID(id string) bool { _, err := uuid.Parse(id); return err == nil }
@@ -190,6 +194,7 @@ func (m *MisebakoAdapter) GetOrder(ctx context.Context, id uint) (*UpstreamOrder
 		return nil, err
 	}
 	detail := &UpstreamOrderDetail{OrderID: id, OrderNo: uuid, Status: status, Amount: amount, Currency: order.Currency}
+	detail.RefundState, detail.RefundUntil, detail.RefundClosedAt = order.RefundState, order.RefundUntil, order.RefundClosedAt
 	if status == "refunded" {
 		detail.RefundedAmount = amount
 	}

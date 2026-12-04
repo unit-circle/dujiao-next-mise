@@ -3,6 +3,7 @@ import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminProduct, AdminCategory, AdminProductSKU, AdminPaymentChannel, LocalizedText } from '@/api/types'
+import ProductStockStatus from './ProductStockStatus.vue'
 import MediaPicker from '@/components/admin/MediaPicker.vue'
 import RichEditor from '@/components/RichEditor.vue'
 // image utils removed - MediaPicker handles image display
@@ -17,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { notifyError } from '@/utils/notify'
 import { getLocalizedText } from '@/utils/format'
 import { buildAdminCategoryPath, createAdminCategoryChildCountMap, createAdminCategoryMap, flattenAdminCategories, isAdminProductCategorySelectable } from '@/utils/category'
+import { hasSmsMetadata, isSmsProduct, normalizeProductSpecValues, smsMetadataUnchanged } from '@/utils/productSmsMetadata'
 
 const props = defineProps<{
   modelValue: boolean
@@ -37,6 +39,8 @@ const isEditing = ref(false)
 const originalManualStockTotal = ref<number | null>(null)
 const paymentChannels = ref<AdminPaymentChannel[]>([])
 const editingIsMapped = ref(false)
+const editingStockProduct = ref<AdminProduct | null>(null)
+const editingIsSms = computed(() => isSmsProduct(editingStockProduct.value))
 const initialCategoryID = ref<number | null>(null)
 const newTag = ref('')
 const currentLang = ref('zh-CN')
@@ -92,7 +96,7 @@ const isProductCategorySelectable = (categoryID: number | null | undefined) => {
 type SKUFormItem = {
   id: number
   sku_code: string
-  spec_values: Record<string, string>
+  spec_values: Record<string, string | number>
   price_amount: number
   cost_price_amount: number
   manual_stock_total: number
@@ -148,7 +152,7 @@ const createEmptyLocaleText = () => ({
 // 编码属于真实规格，照常展示。
 const resolveEditableSKURows = (product: AdminProduct): SKUFormItem[] => {
   const rows = Array.isArray(product.skus) ? product.skus : []
-  const isSingleSpecMode = rows.length === 1 && String(rows[0]?.sku_code || '').trim().toUpperCase() === 'DEFAULT'
+  const isSingleSpecMode = rows.length === 1 && String(rows[0]?.sku_code || '').trim().toUpperCase() === 'DEFAULT' && !hasSmsMetadata(rows[0]?.spec_values)
   if (isSingleSpecMode) return []
   return rows.map((item: AdminProductSKU) => createSKUFormItem(item))
 }
@@ -158,13 +162,7 @@ const createSKUFormItem = (raw?: Partial<AdminProductSKU>): SKUFormItem => ({
   sku_code: String(raw?.sku_code || '').trim(),
   spec_values: {
     ...createEmptyLocaleText(),
-    ...Object.keys(raw?.spec_values || {}).reduce((result: Record<string, string>, key) => {
-      const text = String(raw?.spec_values?.[key] ?? '').trim()
-      if (text) {
-        result[key] = text
-      }
-      return result
-    }, {}),
+    ...normalizeProductSpecValues(raw?.spec_values),
   },
   price_amount: Number(raw?.price_amount || 0),
   cost_price_amount: Number(raw?.cost_price_amount || 0),
@@ -340,20 +338,7 @@ const normalizeLocaleText = (value: unknown) => {
   return result
 }
 
-const normalizeSpecValues = (value: unknown) => {
-  const result: Record<string, string> = {}
-  if (!value || typeof value !== 'object') {
-    return result
-  }
-  const obj = value as Record<string, unknown>
-  Object.keys(obj).forEach((key) => {
-    const text = String(obj[key] ?? '').trim()
-    if (text) {
-      result[key] = text
-    }
-  })
-  return result
-}
+const normalizeSpecValues = normalizeProductSpecValues
 
 const parseManualOptions = (value: unknown) => {
   if (Array.isArray(value)) {
@@ -453,6 +438,7 @@ const removeManualFormField = (index: number) => {
 }
 
 const addSKU = () => {
+  if (editingIsSms.value) return
   form.skus.push(
     createSKUFormItem({
       sku_code: `SKU-${form.skus.length + 1}`,
@@ -465,6 +451,7 @@ const addSKU = () => {
 }
 
 const removeSKU = (index: number) => {
+  if (editingIsSms.value) return
   form.skus.splice(index, 1)
 }
 
@@ -535,6 +522,7 @@ const isTextLikeField = (fieldType: string) => {
 }
 
 const resetForm = () => {
+  editingStockProduct.value = null
   initialCategoryID.value = null
   originalManualStockTotal.value = null
   Object.assign(form, {
@@ -567,6 +555,7 @@ const resetForm = () => {
 }
 
 const populateForm = (product: AdminProduct) => {
+  editingStockProduct.value = product
   initialCategoryID.value = Number(product.category_id || 0) || null
   originalManualStockTotal.value = resolveManualStockMetrics(product).total
   let imagesList: string[] = []
@@ -623,6 +612,9 @@ const closeModal = () => {
 const handleSubmit = async () => {
   submitting.value = true
   try {
+    if (!smsMetadataUnchanged(editingStockProduct.value, { fulfillment_type: form.fulfillment_type, skus: form.skus })) {
+      throw new Error(t('smsReceive.productMetadataLocked'))
+    }
     const normalizedCategoryID = Number(form.category_id)
     if (!Number.isFinite(normalizedCategoryID) || normalizedCategoryID <= 0) {
       throw new Error(getCategoryRequiredError())
@@ -896,7 +888,7 @@ watch(
 
           <div class="col-span-1">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.fulfillmentType') }}</label>
-            <Select v-model="form.fulfillment_type" :disabled="editingIsMapped">
+            <Select v-model="form.fulfillment_type" :disabled="editingIsMapped || editingIsSms">
               <SelectTrigger class="h-9 w-full">
                 <SelectValue :placeholder="t('admin.products.fulfillmentType.manual')" />
               </SelectTrigger>
@@ -908,7 +900,11 @@ watch(
             <p v-if="editingIsMapped" class="mt-1 text-xs text-indigo-600">{{ t('admin.products.mappedFulfillmentLocked') }}</p>
           </div>
 
-          <div class="col-span-1">
+          <div v-if="editingIsMapped && editingStockProduct" class="col-span-1">
+            <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.stock.upstreamLabel') }}</label>
+            <ProductStockStatus :product="editingStockProduct" />
+          </div>
+          <div v-else class="col-span-1">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.manualStockTotal') }}</label>
             <Input
               v-model.number="form.manual_stock_total"
@@ -1018,8 +1014,9 @@ watch(
                 <h3 class="text-sm font-semibold text-foreground">{{ t('admin.products.form.skuTitle') }}</h3>
                 <p class="text-xs text-muted-foreground mt-1">{{ t('admin.products.form.skuTip') }}</p>
                 <p v-if="editingIsMapped" class="mt-1 text-xs text-indigo-600">{{ t('admin.products.mappedSkuLocked') }}</p>
+                <p v-if="editingIsSms" class="mt-2 text-sm text-muted-foreground">{{ t('smsReceive.productMetadataLocked') }} <router-link :to="{ path: '/sms-receive', query: { tab: 'products' } }" class="font-medium text-primary underline" @click="closeModal">{{ t('smsReceive.openProductSettings') }}</router-link></p>
               </div>
-              <Button v-if="!editingIsMapped" type="button" size="sm" variant="outline" @click="addSKU">
+              <Button v-if="!editingIsMapped && !editingIsSms" type="button" size="sm" variant="outline" @click="addSKU">
                 {{ t('admin.products.form.skuAdd') }}
               </Button>
             </div>
@@ -1031,7 +1028,7 @@ watch(
             <div v-for="(sku, index) in form.skus" :key="`sku-${index}-${sku.id || 0}`" class="rounded-lg border border-border bg-background p-4 space-y-3">
               <div class="flex items-center justify-between">
                 <div class="text-xs font-medium text-muted-foreground">{{ t('admin.products.form.skuItemTitle', { index: index + 1 }) }}</div>
-                <Button v-if="!editingIsMapped" type="button" size="sm" variant="destructive" @click="removeSKU(index)">
+                <Button v-if="!editingIsMapped && !editingIsSms" type="button" size="sm" variant="destructive" @click="removeSKU(index)">
                   {{ t('admin.products.form.skuRemove') }}
                 </Button>
               </div>
@@ -1039,11 +1036,11 @@ watch(
               <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
                 <div class="md:col-span-1">
                   <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.skuCode') }}</label>
-                  <Input v-model="sku.sku_code" :placeholder="t('admin.products.form.skuCodePlaceholder')" :disabled="editingIsMapped" />
+                  <Input v-model="sku.sku_code" :placeholder="t('admin.products.form.skuCodePlaceholder')" :disabled="editingIsMapped || editingIsSms" />
                 </div>
                 <div :class="form.fulfillment_type === 'manual' ? 'md:col-span-1' : 'md:col-span-2'">
                   <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.skuSpec', { lang: getCurrentLangName() }) }}</label>
-                  <Input v-model="sku.spec_values[currentLang]" :placeholder="t('admin.products.form.skuSpecPlaceholder')" :disabled="editingIsMapped" />
+                  <Input v-model="sku.spec_values[currentLang]" :placeholder="t('admin.products.form.skuSpecPlaceholder')" :disabled="editingIsMapped || editingIsSms" />
                 </div>
                 <div class="md:col-span-1">
                   <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.skuPrice') }}</label>
@@ -1054,7 +1051,7 @@ watch(
                   <Input v-model.number="sku.cost_price_amount" type="number" step="0.01" min="0" :placeholder="t('admin.products.form.skuCostPricePlaceholder')" :disabled="editingIsMapped" />
                   <p v-if="editingIsMapped" class="mt-1 text-xs text-muted-foreground">{{ t('admin.products.form.costPriceAutoFromUpstream') }}</p>
                 </div>
-                <div v-if="form.fulfillment_type === 'manual'" class="md:col-span-1">
+                <div v-if="form.fulfillment_type === 'manual' && !editingIsMapped" class="md:col-span-1">
                   <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.skuManualStock') }}</label>
                   <Input v-model.number="sku.manual_stock_total" type="number" min="-1" :placeholder="t('admin.products.form.skuManualStockPlaceholder')" />
                 </div>

@@ -44,6 +44,7 @@
             {{ flag.label }}
           </span>
         </h3>
+      <SmsCapacityLabel :product="product" />
         <p v-if="description" class="mt-0.5 truncate text-xs text-muted-foreground max-md:hidden">
           {{ description }}
         </p>
@@ -52,10 +53,10 @@
           <span class="inline-flex items-center gap-1">
             <span
               class="h-1.5 w-1.5 shrink-0 rounded-full"
-              :class="product.fulfillment_type === 'auto' ? 'bg-success' : 'bg-muted-foreground/50'"
+              :class="displayFulfillmentType(product) === 'auto' ? 'bg-success' : 'bg-muted-foreground/50'"
               aria-hidden="true"
             ></span>
-            {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+            {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
           </span>
           <span :class="stock.text">{{ getStockStatusLabel(product) }}</span>
         </p>
@@ -66,16 +67,16 @@
     <div class="max-md:hidden">
       <span
         class="inline-flex h-6 items-center gap-1.5 rounded-[6px] border px-2 text-[11.5px] font-semibold"
-        :class="product.fulfillment_type === 'auto'
+        :class="displayFulfillmentType(product) === 'auto'
           ? 'border-success/30 bg-success-soft text-success'
           : 'border-border bg-secondary text-muted-foreground'"
       >
         <span
           class="h-1.5 w-1.5 shrink-0 rounded-full"
-          :class="product.fulfillment_type === 'auto' ? 'bg-success' : 'bg-muted-foreground/60'"
+          :class="displayFulfillmentType(product) === 'auto' ? 'bg-success' : 'bg-muted-foreground/60'"
           aria-hidden="true"
         ></span>
-        <span class="truncate">{{ getFulfillmentTypeLabel(product.fulfillment_type) }}</span>
+        <span class="truncate">{{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}</span>
       </span>
     </div>
 
@@ -107,7 +108,7 @@
       class="inline-flex h-8 shrink-0 items-center justify-center gap-1 justify-self-end rounded-[9px] border bg-secondary px-3 text-xs font-semibold text-foreground transition-colors group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground disabled:pointer-events-none disabled:opacity-40 max-md:w-8 max-md:px-0"
       :aria-label="t('products.quickBuyAria')"
       :disabled="soldOut"
-      @click.stop="$emit('quickBuy', product)"
+      @click.stop="isSmsProduct(product) ? smsRouter.push(`/products/${encodeURIComponent(product.slug)}`) : $emit('quickBuy', product)"
       @keydown.enter.stop
     >
       <ShoppingCart v-if="!soldOut" class="h-3.5 w-3.5 md:hidden" />
@@ -157,7 +158,7 @@
             {{ categoryLabel }}
           </span>
           <span v-else class="text-[11px] font-semibold text-muted-foreground">
-            {{ product.fulfillment_type === 'auto' ? t('atelier.autoShort') : t('atelier.manualShort') }}
+            {{ displayFulfillmentType(product) === 'auto' ? t('atelier.autoShort') : t('atelier.manualShort') }}
           </span>
           <span
             v-if="flag"
@@ -183,16 +184,16 @@
     <div class="mb-4 mt-3 flex flex-wrap items-center gap-1.5">
       <span
         class="inline-flex h-[22px] items-center gap-1.5 rounded-[6px] border px-2 text-[11px] font-semibold"
-        :class="product.fulfillment_type === 'auto'
+        :class="displayFulfillmentType(product) === 'auto'
           ? 'border-success/30 bg-success-soft text-success'
           : 'border-border bg-secondary text-muted-foreground'"
       >
         <span
           class="h-1.5 w-1.5 shrink-0 rounded-full"
-          :class="product.fulfillment_type === 'auto' ? 'bg-success' : 'bg-muted-foreground/60'"
+          :class="displayFulfillmentType(product) === 'auto' ? 'bg-success' : 'bg-muted-foreground/60'"
           aria-hidden="true"
         ></span>
-        <span>{{ getFulfillmentTypeLabel(product.fulfillment_type) }}</span>
+        <span>{{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}</span>
       </span>
 
       <span
@@ -236,7 +237,7 @@
         class="prism-buy-btn inline-flex h-8 shrink-0 items-center gap-1 rounded-[9px] border bg-secondary px-3 text-xs font-semibold text-foreground transition-all disabled:pointer-events-none disabled:opacity-40"
         :aria-label="t('products.quickBuyAria')"
         :disabled="soldOut"
-        @click.stop="$emit('quickBuy', product)"
+        @click.stop="isSmsProduct(product) ? smsRouter.push(`/products/${encodeURIComponent(product.slug)}`) : $emit('quickBuy', product)"
         @keydown.enter.stop
       >
         <span>{{ soldOut ? t('quickBuy.soldOut') : t('productDetail.buyNow') }}</span>
@@ -247,11 +248,17 @@
 </template>
 
 <script lang="ts">
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 /** 规格横表列宽：商品 | 交付方式 | 库存 | 单价 | 操作。表头与行共用保证严格对齐 */
 export const atelierRowColsClass = 'md:grid md:grid-cols-[minmax(0,1.9fr)_7.25rem_7.5rem_8.25rem_5.5rem]'
 </script>
 
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
+import { isSmsProduct, smsImageFallback } from '@/utils/smsCapacity'
+import SmsCapacityLabel from '@/components/SmsCapacityLabel.vue'
+
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, ShoppingCart } from 'lucide-vue-next'
@@ -259,6 +266,7 @@ import { getFirstImageUrl, getImageUrl, placeholderHue } from '../../../utils/im
 import { useLocalized, useProductLabels } from '../../../composables/useProduct'
 import { splitPrice } from '../utils/price'
 
+const smsRouter = useRouter()
 const props = withDefaults(defineProps<{
   product: any
   /** 规格横表行模式 */
@@ -387,7 +395,7 @@ const attemptIdx = ref(0)
 
 const imageCandidates = computed<string[]>(() => {
   const arr: string[] = []
-  const primary = getFirstImageUrl(props.product?.images)
+  const primary = getFirstImageUrl(props.product?.images) || smsImageFallback(props.product)
   if (primary) arr.push(primary)
   const categoryIcon = props.product?.category?.icon
   if (categoryIcon) {

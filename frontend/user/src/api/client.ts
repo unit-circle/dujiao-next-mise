@@ -95,6 +95,7 @@ function createClient(injectAuth: boolean) {
                 || localStorage.getItem('user_token') !== requestToken) return
             localStorage.removeItem('user_token')
             localStorage.removeItem('user_profile')
+            window.dispatchEvent?.(new Event('user-auth-storage-change'))
             window.location.href = '/auth/login'
         }
 
@@ -176,8 +177,9 @@ function createClient(injectAuth: boolean) {
             if (!silentBusinessError) {
                 console.error('API Error:', errorMessage)
             }
-            const businessError = new Error(errorMessage) as Error & { silentBusinessError?: boolean }
+            const businessError = new Error(errorMessage) as Error & { silentBusinessError?: boolean; statusCode?: number }
             businessError.silentBusinessError = silentBusinessError
+            businessError.statusCode = data.status_code
             return Promise.reject(businessError)
         }
 

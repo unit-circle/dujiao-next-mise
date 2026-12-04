@@ -32,6 +32,7 @@ const session = JSON.stringify({ user: { email: 'synthetic-buyer@example.test' }
     if (p === '/public/config') data = { brand: { site_name: '单位圆商店' }, currency: 'CNY', storefront_template: 'classic', seo: {}, nav: {}, payment_channels: [] }
     else if (p === '/public/products/codex-credits') data = product
     else if (p === '/public/products') data = [product]
+    else if (p === '/me/team') data = {owned_team:null,members:[],memberships:[],invitations:[],audit:[],requires_reauthentication:true}
     else if (p === '/me' || p === '/auth/me') data = { id: 1, nickname: '本地测试' }
     else if (p === '/public/direct-options') {
       const sku = url.searchParams.get('sku_code'); options.push(sku)

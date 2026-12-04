@@ -3,7 +3,7 @@
 set -euo pipefail
 source_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$source_root"
-release_version=v1.6.1+mise.5
+release_version=v1.6.1+mise.14
 output_directory="$source_root/dist/builds"
 skip_tests=false
 installed_dependencies=false
@@ -18,7 +18,7 @@ while (($#)); do
     --use-installed-dependencies) installed_dependencies=true; shift ;;
     --prepare-only) prepare_only=true; shift ;;
     --help)
-      echo 'Usage: bash scripts/mise-build.sh [--version v1.6.1+mise.5] [--output DIR] [--skip-tests] [--use-installed-dependencies] [--prepare-only]'
+      echo 'Usage: bash scripts/mise-build.sh [--version v1.6.1+mise.14] [--output DIR] [--skip-tests] [--use-installed-dependencies] [--prepare-only]'
       echo 'Tools: Go 1.26.5, Node.js 24, pnpm 10.34.3; C compiler for Go tests.'
       echo 'Optional executable paths: MISE_GO, MISE_NODE, MISE_PNPM (native pnpm or pnpm.cjs).'
       exit 0 ;;
@@ -74,7 +74,7 @@ mkdir -p -- "$output_directory"
 output_directory=$(cd -- "$output_directory" && pwd -P)
 release_directory=$(mktemp -d "$output_directory/build-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
 binary="$release_directory/dujiao-next-linux-amd64"
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$go_command" build -trimpath -tags release,fullstack \
+GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 "$go_command" build -mod=readonly -trimpath -buildvcs=false -tags release,fullstack \
   -ldflags "-X github.com/dujiao-next/internal/version.Version=$release_version -X github.com/dujiao-next/internal/version.BuildType=source" \
   -o "$binary" ./cmd/server
 (cd -- "$release_directory" && sha256sum dujiao-next-linux-amd64 > SHA256SUMS)

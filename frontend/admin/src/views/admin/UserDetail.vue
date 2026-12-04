@@ -313,6 +313,7 @@ const walletDirectionClass = (direction?: string) => {
 }
 
 const walletDirectionLabel = (direction?: string) => {
+	if (direction === 'settlement') return t('walletWithdraw.settlement')
   if (direction === 'in') return t('admin.userDetail.wallet.directionIn')
   if (direction === 'out') return t('admin.userDetail.wallet.directionOut')
   return direction || '-'

@@ -1,3 +1,5 @@
+import { useSmsCapacity } from './useSmsCapacity'
+import { smsImageFallback } from '../utils/smsCapacity'
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -13,8 +15,9 @@ import { useUserAuthStore } from '../stores/userAuth'
 import { useUserProfileStore } from '../stores/userProfile'
 import { debounceAsync } from '../utils/debounce'
 import { buildSkuDisplayText, normalizeSkuId } from '../utils/sku'
-import { resolveSkuAvailableStock, resolveSkuStockDisplay, type PublicStockDisplay } from '../utils/publicStock'
+import { normalizeStockTotal, resolveSkuAvailableStock, resolveSkuStockDisplay, type PublicStockDisplay } from '../utils/publicStock'
 import { useLocalized, useProductLabels } from './useProduct'
+import { resolveDetailPrice } from '../utils/detailPrice'
 import { toast } from './useToast'
 import { useAffiliateProductLink } from './useAffiliateProductLink'
 
@@ -63,6 +66,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
 
   const loading = ref(true)
   const product = ref<any>(null)
+  const smsCapacity = useSmsCapacity(product)
   const { canShareAffiliateLink, copyAffiliateLink, affiliateRateHint } = useAffiliateProductLink(
     computed(() => String(product.value?.slug || '')),
     { productId: () => Number(product.value?.id || 0), skuId: () => selectedSkuId.value },
@@ -216,6 +220,31 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     return selectedSkuPromotionPrice.value
   })
 
+  // Shared display result for all templates, including the Mise product layout.
+  // Cart payloads continue to use the original SKU price; checkout remains authoritative.
+  const detailPrice = computed(() => {
+    const sku = selectedSku.value
+    const item = product.value
+    return resolveDetailPrice({
+      skuPrice: sku?.price_amount,
+      wholesale: sku && hasSelectedSkuWholesalePrice.value
+        ? { final: selectedSkuWholesaleFinalPrice.value, isMember: selectedSkuWholesaleFinalIsMember.value }
+        : undefined,
+      skuPromotion: sku && hasSkuPromotionPrice(sku)
+        ? {
+            price: selectedSkuPromotionPrice.value,
+            save: getSkuPromotionSaveAmount(sku),
+            memberFinal: selectedSkuPromotionFinalIsMember.value ? selectedSkuPromotionFinalPrice.value : undefined,
+          }
+        : undefined,
+      memberPrice: hasMemberPrice.value ? selectedSkuMemberPrice.value : undefined,
+      productPrice: item?.price_amount,
+      productPromotion: hasPromotionPrice(item)
+        ? { price: getPromotionPriceAmount(item), save: getPromotionSaveAmount(item) }
+        : undefined,
+    })
+  })
+
   const showSelectedSkuMemberBadge = computed(() => {
     if (!selectedSku.value) return false
     if (hasSelectedSkuWholesalePrice.value) return selectedSkuWholesaleFinalIsMember.value
@@ -236,14 +265,6 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     return Math.max(Math.floor(numberValue), 0)
   }
 
-  const normalizeManualStockTotal = (value: unknown) => {
-    const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) return 0
-    const integerValue = Math.floor(numberValue)
-    if (integerValue === -1) return -1
-    return Math.max(integerValue, 0)
-  }
-
   const normalizeOptionalLimitNumber = (value: unknown) => {
     const numberValue = Number(value)
     if (!Number.isFinite(numberValue)) return null
@@ -258,13 +279,14 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     if (product.value?.fulfillment_type === 'auto') return true
     if (product.value?.fulfillment_type === 'upstream') return true
     if (product.value?.fulfillment_type !== 'manual') return false
-    const total = normalizeManualStockTotal(sku?.manual_stock_total)
+    const total = normalizeStockTotal(sku?.manual_stock_total)
     if (total === -1) return false
     return true
   }
 
   const skuAvailableStock = (sku: any) => {
     if (!sku) return 0
+    if (smsCapacity.sms.value) return smsCapacity.quantity.value ?? 0
     if (!shouldEnforceSkuStock(sku) && !sku?.stock_quantity_hidden) return null
     return resolveSkuAvailableStock(product.value, sku)
   }
@@ -298,6 +320,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
   }
 
   const skuStockText = (sku: any) => {
+    if (smsCapacity.sms.value) return smsCapacity.quantity.value === null ? t('smsReceive.capacityChecking') : t('smsReceive.capacityAvailable', { count: smsCapacity.quantity.value })
     const display = resolveSkuStockDisplay(product.value, sku)
     return formatSkuStockDisplay(display)
   }
@@ -360,6 +383,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     if (!product.value) return ''
     if (requiresLogin.value) return ''
     if (requiresSKUSelection.value) return t('productDetail.skuRequired')
+    if (smsCapacity.sms.value && smsCapacity.quantity.value === null) return t(smsCapacity.loading.value ? 'smsReceive.capacityChecking' : 'smsReceive.capacityUnavailable')
     if (stockBelowMinPurchase.value) return t('productDetail.stockBelowMinPurchase', { count: quantityEffectiveMin.value })
     if (canPurchase.value) return ''
     return t('productDetail.stockUnavailable')
@@ -397,14 +421,14 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
   })
 
   const images = computed(() => {
-    if (!product.value?.images) return []
+    if (!product.value?.images) return smsImageFallback(product.value) ? [smsImageFallback(product.value)] : []
     let imageArray: string[] = []
     if (Array.isArray(product.value.images)) {
       imageArray = product.value.images
     } else if (product.value.images.images && Array.isArray(product.value.images.images)) {
       imageArray = product.value.images.images
     }
-    return imageArray.map(img => getImageUrl(img))
+    return imageArray.length ? imageArray.map(img => getImageUrl(img)) : smsImageFallback(product.value) ? [smsImageFallback(product.value)] : []
   })
 
   const skuDisplayText = (sku: any) => {
@@ -455,11 +479,11 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     skuId: normalizeSkuId(sku?.id),
     skuCode: String(sku?.sku_code || ''),
     skuSpecValues: (sku?.spec_values && typeof sku.spec_values === 'object') ? sku.spec_values : undefined,
-    skuManualStockTotal: normalizeManualStockTotal(sku?.manual_stock_total),
+    skuManualStockTotal: normalizeStockTotal(sku?.manual_stock_total),
     skuManualStockLocked: normalizeStockNumber(sku?.manual_stock_locked),
     skuManualStockSold: normalizeStockNumber(sku?.manual_stock_sold),
-    skuAutoStockAvailable: normalizeStockNumber(sku?.auto_stock_available),
-    skuUpstreamStock: normalizeManualStockTotal(sku?.upstream_stock),
+    skuAutoStockAvailable: normalizeStockTotal(sku?.auto_stock_available),
+    skuUpstreamStock: normalizeStockTotal(sku?.upstream_stock),
     skuStockStatus: String(sku?.stock_status || ''),
     skuStockDisplayMode: String(sku?.stock_display_mode || product.value?.stock_display_mode || ''),
     skuStockDisplay: String(sku?.stock_display || ''),
@@ -764,7 +788,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     miseAvailable, miseDirectAvailable, miseDirectLoading, miseDirectError, miseFields,
     activeSkus, selectedSku,
     // 价格计算
-    selectedSkuMemberPrice, hasMemberPrice,
+    detailPrice, selectedSkuMemberPrice, hasMemberPrice,
     hasSelectedSkuWholesalePrice, selectedSkuWholesaleFinalIsMember, selectedSkuWholesaleFinalPrice,
     selectedSkuWholesaleRules,
     selectedSkuPromotionPrice, selectedSkuPromotionFinalIsMember, selectedSkuPromotionFinalPrice,

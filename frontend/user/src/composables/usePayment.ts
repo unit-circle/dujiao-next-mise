@@ -1,7 +1,10 @@
+import { displayFulfillmentType } from '../utils/smsReceive'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NavigationFailureType, isNavigationFailure, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { guestOrderAPI, paymentAPI, userOrderAPI, walletAPI } from '../api'
+import { accountTeamAPI } from '../api/accountTeam'
+import { useUserAuthStore } from '../stores/userAuth'
 import { useAppStore } from '../stores/app'
 import { useTelegramMiniAppStore } from '../stores/telegramMiniApp'
 import { orderStatusLabel } from '../utils/status'
@@ -35,6 +38,7 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
   const route = useRoute()
   const router = useRouter()
   const appStore = useAppStore()
+  const userAuth = useUserAuthStore()
   const telegramMiniAppStore = useTelegramMiniAppStore()
   const { t } = useI18n()
 
@@ -128,7 +132,7 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
   const backLink = computed(() => (isGuest.value ? '/guest/orders' : '/me/orders'))
   const hasGuestAuth = computed(() => Boolean(guestAuth.value.email && guestAuth.value.order_password))
   const showGuestAuthForm = computed(() => isGuest.value && (!hasGuestAuth.value || guestAuthError.value))
-  const walletOnlyPayment = computed(() => !!appStore.config?.wallet_only_payment)
+  const walletOnlyPayment = computed(() => !!appStore.config?.wallet_only_payment || Number(order.value?.account_team_id) > 0)
   const showBalanceOption = computed(() => !isGuest.value)
 
   const filterChannelsByOrder = (list: any[]) => {
@@ -570,20 +574,22 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
 
   const debouncedLoadOrderPaymentChannels = debounceAsync(loadOrderPaymentChannels, 250)
 
+  let walletSequence = 0
   const loadWallet = async () => {
-    if (inlineDisposed()) return
-    if (isGuest.value) return
+    const stamp = ++walletSequence, token = userAuth.token
+    const orderNo = String(order.value?.order_no || '')
+    const teamID = Number(order.value?.account_team_id || 0)
+    walletBalance.value = '0'
+    if (disposed || isGuest.value || !token || !orderNo) { walletLoading.value = false; return }
     walletLoading.value = true
+    const current = () => !disposed && stamp === walletSequence && userAuth.token === token && localStorage.getItem('user_token') === token && order.value?.order_no === orderNo && Number(order.value?.account_team_id || 0) === teamID
     try {
-      const response = await walletAPI.account()
-      if (inlineDisposed()) return
-      walletBalance.value = String(response.data.data?.balance || '0')
-    } catch {
-      walletBalance.value = '0'
-    } finally {
-      walletLoading.value = false
-    }
+      const response = teamID ? await accountTeamAPI.orderWallet(orderNo) : await walletAPI.account()
+      if (current()) walletBalance.value = String(response.data.data?.balance || '0')
+    } catch { if (current()) walletBalance.value = '0' }
+    finally { if (current()) walletLoading.value = false }
   }
+  watch([() => order.value?.order_no, () => order.value?.account_team_id, () => userAuth.token], () => { void loadWallet() }, { flush: 'sync' })
 
   const loadOrder = async (options?: { silent?: boolean }) => {
     if (inlineDisposed()) return
@@ -1230,7 +1236,7 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
     })
   }
 
-  const fulfillmentTypeLabelText = (type: string) => fulfillmentTypeLabel(t, type, 'orderDetail')
+  const fulfillmentTypeLabelText = (type: string, item?: unknown) => fulfillmentTypeLabel(t, displayFulfillmentType(item, type), 'orderDetail')
 
   const channelTypeLabel = (value?: string) => {
     const map: Record<string, string> = {

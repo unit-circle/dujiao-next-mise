@@ -1,8 +1,16 @@
 package application_test
 
 import (
+	"context"
+	"errors"
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
+	teamdomain "github.com/dujiao-next/internal/modules/accountteam/domain"
+	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
+	carddomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	"github.com/dujiao-next/internal/shared/misequote"
+	"github.com/dujiao-next/internal/shared/money"
+	"github.com/shopspring/decimal"
 	"testing"
 	"time"
 )
@@ -85,5 +93,65 @@ func TestMisePlusUpgradeUsesApprovedSurchargeAndKeepsOrderOnRetry(t *testing.T) 
 	retry, err := f.svc.CreateMiseOrder(b, "127.0.0.1")
 	if err != nil || retry.ID != o.ID || retry.TotalAmount.String() != "76.80" || f.queue.enqueued != 1 {
 		t.Fatalf("retry changed the accepted Plus order: %+v, %v", retry, err)
+	}
+}
+
+func TestTeamMiseOrderReservesActualParentAndRollsBackOverLimit(t *testing.T) {
+	f := newOrderResellerSnapshotFixture(t)
+	sql, e := f.db.DB()
+	if e != nil {
+		t.Fatal(e)
+	}
+	sql.SetMaxOpenConns(1)
+	t.Cleanup(func() { sql.Close() })
+	if e = f.db.AutoMigrate(&carddomain.Secret{}, &teamdomain.Team{}, &teamdomain.Member{}, &teamdomain.Purchase{}, &teamdomain.AuditEntry{}); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now()
+	team := teamdomain.Team{OwnerID: f.owner.ID, Name: "Verified team"}
+	if e = f.db.Create(&team).Error; e != nil {
+		t.Fatal(e)
+	}
+	member := teamdomain.Member{TeamID: team.ID, UserID: f.buyer.ID, Email: f.buyer.Email, Status: "active", CanPurchase: true, SpendLimit: money.FromDecimal(decimal.NewFromInt(100)), Currency: "CNY", InvitationID: "test", AcceptedAt: &now}
+	if e = f.db.Create(&member).Error; e != nil {
+		t.Fatal(e)
+	}
+	b := misequote.Binding{AccountTeamID: team.ID, Quote: misequote.Quote{ConnectionID: 3, ID: "team-quote-a", SKU: "chatgpt-plus-us-direct", Currency: "USD", Total: "1000", CNYRate: "7", ExpiresAt: now.Add(5 * time.Minute)}, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, Retail: "100.00"}
+	order, e := f.svc.CreateMiseOrder(b, "127.0.0.1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if order.UserID != f.buyer.ID || order.AccountTeamID != team.ID || len(order.Children) != 1 || order.Children[0].AccountTeamID != team.ID {
+		t.Fatalf("lost actor/team/child ownership: %+v", order)
+	}
+	var purchase teamdomain.Purchase
+	if e = f.db.Where("order_id = ?", order.ID).Take(&purchase).Error; e != nil {
+		t.Fatal(e)
+	}
+	if purchase.PayerOwnerID != f.owner.ID || purchase.ReservedAmount.String() != "100.00" {
+		t.Fatalf("wrong payer snapshot %+v", purchase)
+	}
+	b.Quote.ID = "team-quote-b"
+	if _, e = f.svc.CreateMiseOrder(b, "127.0.0.1"); !errors.Is(e, teamcontract.ErrLimitExceeded) {
+		t.Fatalf("overlimit accepted or error lost: %v", e)
+	}
+	var count int64
+	f.db.Model(&orderdomain.Order{}).Count(&count)
+	if count != 2 {
+		t.Fatalf("rejected order/children persisted: %d", count)
+	}
+	f.db.Model(&teamdomain.Purchase{}).Count(&count)
+	if count != 1 {
+		t.Fatalf("rejected snapshot persisted: %d", count)
+	}
+	if _, e = f.svc.CancelOrder(order.ID, f.buyer.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.svc.CreateMiseOrder(b, "127.0.0.1"); e != nil {
+		t.Fatalf("cancel failed to free quota: %v", e)
+	}
+	overview, e := teamstore.New(f.db).Overview(context.Background(), f.owner.ID, time.Now())
+	if e != nil || overview.Members[0].UsedAmount.String() != "100.00" {
+		t.Fatalf("wrong usage %+v %v", overview, e)
 	}
 }

@@ -143,6 +143,8 @@ func (c *Consumer) handleOrderStatusEmail(ctx context.Context, task *asynq.Task)
 	}
 	input := notificationcontract.OrderStatusEmailInput{
 		OrderNo:      order.OrderNo,
+		DetailKind:   "order",
+		Items:        buildOrderEmailItems(order, locale),
 		Status:       status,
 		Amount:       order.TotalAmount,
 		RefundAmount: refundDetails.Amount,
@@ -274,6 +276,7 @@ func (c *Consumer) handleWalletRechargeRefundEmail(ctx context.Context, task *as
 	}
 	err = sender.SendOrderStatusEmailWithTemplate(receiver, notificationcontract.OrderStatusEmailInput{
 		OrderNo: recharge.RechargeNo, Status: payload.Status, Amount: recharge.Amount,
+		DetailKind:   "recharge",
 		RefundAmount: refund.Amount, RefundReason: refund.Remark, Currency: recharge.Currency,
 		SiteName: brand.SiteName, SiteURL: brand.SiteURL, MailBrand: brand,
 	}, strings.TrimSpace(user.Locale), template)

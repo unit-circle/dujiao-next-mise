@@ -3,6 +3,7 @@
   <MiseProductDetail v-else-if="product && miseAvailable" :product="product" :skus="activeSkus"
     :selected-sku="selectedSku" v-model:selected-sku-id="selectedSkuId" v-model:quantity="quantity"
     :images="images" :sku-label="skuDisplayText" :can-purchase="canPurchase" :warning="purchaseWarning"
+    :code-price="detailPrice.final" :wholesale-rules="selectedSkuWholesaleRules" :wholesale-tier-label="formatWholesaleTier"
     :direct-available="miseDirectAvailable" :direct-loading="miseDirectLoading" :direct-error="miseDirectError" @buy="buyNow" @cart="addToCart" />
   <div v-else class="min-h-screen pb-16 pt-[88px] text-foreground">
     <div class="mx-auto w-full max-w-[1240px] px-4 sm:px-6">
@@ -62,16 +63,16 @@
                     </span>
                     <span
                       class="inline-flex h-5.5 items-center gap-1.5 rounded-[6px] border px-2 text-[11px] font-semibold"
-                      :class="product.fulfillment_type === 'auto'
+                      :class="displayFulfillmentType(product) === 'auto'
                         ? 'border-success/30 bg-success-soft text-success'
                         : 'border-border bg-secondary text-muted-foreground'"
                     >
                       <span
                         class="h-1.5 w-1.5 rounded-full"
-                        :class="product.fulfillment_type === 'auto' ? 'bg-success' : 'bg-muted-foreground/60'"
+                        :class="displayFulfillmentType(product) === 'auto' ? 'bg-success' : 'bg-muted-foreground/60'"
                         aria-hidden="true"
                       ></span>
-                      {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+                      {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
                     </span>
                     <span class="inline-flex h-5.5 items-center gap-1 rounded-[6px] border bg-secondary/70 px-2 text-[11px] font-medium text-muted-foreground">
                       <UserPlus v-if="product.purchase_type === 'guest'" class="h-3 w-3" aria-hidden="true" />
@@ -305,8 +306,8 @@
 
               <div class="flex items-center justify-between gap-4">
                 <dt class="shrink-0 text-muted-foreground">{{ t('atelier.receiptDelivery') }}</dt>
-                <dd class="font-medium" :class="product.fulfillment_type === 'auto' ? 'text-success' : 'text-foreground'">
-                  {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+                <dd class="font-medium" :class="displayFulfillmentType(product) === 'auto' ? 'text-success' : 'text-foreground'">
+                  {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
                 </dd>
               </div>
 
@@ -349,6 +350,7 @@
             </div>
 
             <!-- 购买操作区 -->
+            <SmsCapacityLabel :product="product" class="mb-3" />
             <div ref="purchaseActionsRef" class="space-y-2.5">
               <Alert v-if="cannotPurchaseReason" variant="destructive">
                 <AlertDescription class="font-semibold">{{ cannotPurchaseReason }}</AlertDescription>
@@ -403,11 +405,13 @@
             <div class="mt-4 flex items-center gap-2 rounded-[10px] border bg-secondary/50 px-3 py-2.5 text-xs text-muted-foreground">
               <ShieldCheck class="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
               <span>
-                {{ product.fulfillment_type === 'auto' ? t('atelier.assurance.autoDesc') : t('atelier.assurance.manualDesc') }}
+                {{ displayFulfillmentType(product) === 'auto' ? t('atelier.assurance.autoDesc') : t('atelier.assurance.manualDesc') }}
               </span>
             </div>
           </aside>
         </div>
+
+        <ProductRefundPolicy :product="product" class="mt-6" />
 
         <div class="mt-8">
           <RouterLink :to="backToListTo" class="theme-pill-link gap-1 pl-2.5 pr-3.5">
@@ -457,6 +461,10 @@
 </template>
 
 <script setup lang="ts">
+import SmsCapacityLabel from "@/components/SmsCapacityLabel.vue"
+import ProductRefundPolicy from '../../components/ProductRefundPolicy.vue'
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 import MiseProductDetail from '../../components/MiseProductDetail.vue'
 import MiseProductSkeleton from '../../components/MiseProductSkeleton.vue'
 import { computed, onUnmounted, ref } from 'vue'
@@ -477,7 +485,6 @@ import {
 } from 'lucide-vue-next'
 import { getImageUrl } from '../../utils/image'
 import { processHtmlForDisplay } from '../../utils/content'
-import { resolveDetailPrice } from '../../utils/detailPrice'
 import { splitPrice } from './utils/price'
 import { useProductDetail } from '../../composables/useProductDetail'
 import AtelierProductStage from './components/AtelierProductStage.vue'
@@ -510,16 +517,14 @@ const setupMobileBarObserver = () => {
 const {
   getLocalizedText, siteCurrency, formatPrice,
   getPurchaseTypeLabel, getFulfillmentTypeLabel, getStockStatusLabel,
-  hasPromotionPrice, getPromotionPriceAmount, getPromotionSaveAmount,
-  hasSkuPromotionPrice, getSkuPromotionSaveAmount,
+  hasPromotionPrice,
+  hasSkuPromotionPrice,
   hasPromotionRules, getPromotionRules,
   formatPromotionRule, formatWholesaleTier, formatRelatedPostDate, normalizeSkuId,
   loading, product, relatedPosts, currentImage, selectedSkuId, quantity, purchaseWarning,
   activeSkus, selectedSku,
-  selectedSkuMemberPrice, hasMemberPrice,
-  hasSelectedSkuWholesalePrice, selectedSkuWholesaleFinalIsMember, selectedSkuWholesaleFinalPrice,
-  selectedSkuWholesaleRules,
-  selectedSkuPromotionPrice, selectedSkuPromotionFinalIsMember, selectedSkuPromotionFinalPrice,
+  hasSelectedSkuWholesalePrice,
+  detailPrice, selectedSkuWholesaleRules,
   showSelectedSkuMemberBadge,
   isSkuPurchasable, skuDisplayText, skuStockText,
   quantityEffectiveLimit, quantityEffectiveMin, handleQuantityInput,
@@ -542,26 +547,7 @@ const TONE = {
 }
 
 const price = computed(() => {
-  const sku = selectedSku.value
-  const item = product.value
-  const resolved = resolveDetailPrice({
-    skuPrice: sku?.price_amount,
-    wholesale: sku && hasSelectedSkuWholesalePrice.value
-      ? { final: selectedSkuWholesaleFinalPrice.value, isMember: selectedSkuWholesaleFinalIsMember.value }
-      : undefined,
-    skuPromotion: sku && hasSkuPromotionPrice(sku)
-      ? {
-          price: selectedSkuPromotionPrice.value,
-          save: getSkuPromotionSaveAmount(sku),
-          memberFinal: selectedSkuPromotionFinalIsMember.value ? selectedSkuPromotionFinalPrice.value : undefined,
-        }
-      : undefined,
-    memberPrice: hasMemberPrice.value ? selectedSkuMemberPrice.value : undefined,
-    productPrice: item?.price_amount,
-    productPromotion: hasPromotionPrice(item)
-      ? { price: getPromotionPriceAmount(item), save: getPromotionSaveAmount(item) }
-      : undefined,
-  })
+  const resolved = detailPrice.value
   const saved = `${t('products.saveAmount')} ${formatPrice(resolved.saved, siteCurrency.value)}`
   const kindLabel = resolved.kind
     ? {

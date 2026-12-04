@@ -60,10 +60,10 @@
                     <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
                       <span
                         class="inline-flex h-5 items-center gap-1 rounded-[5px] px-1.5 font-semibold"
-                        :class="item.fulfillmentType === 'auto' ? 'bg-success-soft text-success' : 'bg-secondary text-foreground/75'"
+                        :class="displayFulfillmentType(item) === 'auto' ? 'bg-success-soft text-success' : 'bg-secondary text-foreground/75'"
                       >
-                        <Zap v-if="item.fulfillmentType === 'auto'" class="h-3 w-3 fill-current" aria-hidden="true" />
-                        {{ item.fulfillmentType === 'auto' ? t('products.fulfillmentType.auto') : t('products.fulfillmentType.manual') }}
+                        <Zap v-if="displayFulfillmentType(item) === 'auto'" class="h-3 w-3 fill-current" aria-hidden="true" />
+                        {{ displayFulfillmentType(item) === 'auto' ? t('products.fulfillmentType.auto') : t('products.fulfillmentType.manual') }}
                       </span>
                       <span class="inline-flex h-5 items-center rounded-[5px] bg-secondary px-1.5 font-medium text-muted-foreground">
                         {{ item.purchaseType === 'guest' ? t('productPurchase.guest') : t('productPurchase.member') }}
@@ -116,7 +116,7 @@
 
                   <div class="text-right tabular-nums">
                     <p class="text-[11.5px] text-muted-foreground">
-                      {{ formatPrice(item.priceAmount, totalCurrency) }} × {{ item.quantity }}
+                      {{ itemUnitPrice(item) }} × {{ item.quantity }}
                     </p>
                     <p class="mt-0.5 text-[18px] font-bold leading-none tracking-[-0.02em] text-foreground">
                       {{ itemSubtotal(item) }}
@@ -173,6 +173,8 @@
 </template>
 
 <script setup lang="ts">
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Minus, Plus, Trash2, Zap } from 'lucide-vue-next'
@@ -188,7 +190,7 @@ const { t } = useI18n()
 const {
   getLocalizedText, formatPrice, totalCurrency,
   cartItems, totalItems, totalAmount,
-  cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemStockHint, quantityWarning,
+  cartItemKey, cartItemImage, itemSkuDisplay, itemUnitPrice, itemSubtotal, itemStockHint, quantityWarning,
   itemPurchaseMin, itemMaxQuantity,
   removeWithUndo, updateQty, handleQtyChange,
 } = useCart()

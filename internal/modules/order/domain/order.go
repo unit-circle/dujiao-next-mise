@@ -13,6 +13,7 @@ type Order struct {
 	OrderNo                 string       `gorm:"uniqueIndex;not null" json:"order_no"`                                             // 订单编号
 	ParentID                *uint        `gorm:"index;index:idx_orders_risk_pending,priority:4" json:"parent_id,omitempty"`        // 父订单ID
 	UserID                  uint         `gorm:"index;not null;index:idx_orders_risk_pending,priority:2" json:"user_id,omitempty"` // 用户ID（游客订单为 0）
+	AccountTeamID           uint         `gorm:"index;not null;default:0" json:"account_team_id,omitempty"`                        // verified team purchase; wallet payer is resolved from immutable team snapshot
 	GuestEmail              string       `gorm:"index" json:"guest_email,omitempty"`                                               // 游客邮箱
 	GuestPassword           string       `gorm:"type:varchar(200)" json:"-"`                                                       // 游客订单密码
 	GuestLocale             string       `gorm:"type:varchar(20)" json:"guest_locale,omitempty"`                                   // 游客语言

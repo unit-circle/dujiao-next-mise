@@ -551,6 +551,14 @@ func (a user2FAAuthTransportAdapter) CompleteLoginAfter2FA(ctx context.Context, 
 	return toUserAuthTransportLoginResult(ctx, a.auth, res)
 }
 
+func (a user2FAAuthTransportAdapter) CompleteLoginAfter2FAForSource(ctx context.Context, userID uint, rememberMe bool, source string) (*userauthtransport.AuthLoginResult, error) {
+	res, err := a.auth.CompleteLoginAfter2FAForSource(userID, rememberMe, source)
+	if err != nil {
+		return nil, mapUserAuthTransportError(err)
+	}
+	return toUserAuthTransportLoginResult(ctx, a.auth, res)
+}
+
 func (a user2FAAuthTransportAdapter) GetUserEmail(userID uint) (string, error) {
 	user, err := a.users.GetByID(userID)
 	if err != nil {

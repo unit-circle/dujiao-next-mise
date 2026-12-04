@@ -1,6 +1,7 @@
 <template>
-  <section v-if="enabled" class="rounded-2xl border bg-card p-7 shadow-sm" data-testid="passkey-section">
-    <PanelHeading :title="t('passkey.title')" :description="t('passkey.description')" :icon="Fingerprint" />
+  <SecuritySectionCard v-if="enabled" section="passkey" data-testid="passkey-section" :title="t('passkey.title')" :description="t('passkey.description')" :icon="Fingerprint"
+    :status="loading ? t('common.loading') : !loaded ? t('passkey.loadFailed') : t(items.length ? 'personalCenter.security.twofa.statusEnabled' : 'personalCenter.security.twofa.statusDisabled')"
+    :tone="loaded && items.length ? 'success' : 'neutral'">
     <Alert v-if="message" class="mb-4" :variant="failed ? 'destructive' : 'default'" aria-live="polite">
       <AlertDescription>{{ message }}</AlertDescription>
     </Alert>
@@ -39,7 +40,7 @@
       </form>
       <Button v-if="!loaded" type="button" variant="outline" @click="load">{{ t('passkey.retry') }}</Button>
     </template>
-  </section>
+  </SecuritySectionCard>
 </template>
 
 <script setup lang="ts">
@@ -49,7 +50,7 @@ import { Fingerprint } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import PanelHeading from '../shared/PanelHeading.vue'
+import SecuritySectionCard from './SecuritySectionCard.vue'
 import { useAppStore } from '../../stores/app'
 import { useUserAuthStore } from '../../stores/userAuth'
 import { useConfirmDialog } from '../../composables/useConfirmDialog'

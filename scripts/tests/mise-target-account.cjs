@@ -34,6 +34,7 @@ const session = email => JSON.stringify({ user: { email }, accessToken: 'synthet
     else if (p === '/public/products/chatgpt-plus') data = product
     else if (p === '/public/products') data = [product]
     else if (p === '/public/direct-options') data = { available: true, fields: [{ key: 'session', label: 'Account', type: 'credential' }] }
+    else if (p === '/me/team') data = {owned_team:null,members:[],memberships:[],invitations:[],audit:[],requires_reauthentication:true}
     else if (p === '/me' || p === '/auth/me') data = { id: 1, nickname: '本地测试' }
     else if (p === '/direct-quotes') {
       const body = route.request().postDataJSON()

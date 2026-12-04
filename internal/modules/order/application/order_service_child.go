@@ -36,6 +36,9 @@ func (s *OrderService) cancelOrderWithChildren(order *orderdomain.Order, rollbac
 		if locked.Status != order.Status || locked.Status != constants.OrderStatusPendingPayment {
 			return ErrOrderCancelNotAllowed
 		}
+		if err := ReleaseSMSCapacity(tx, order); err != nil {
+			return err
+		}
 		updates := map[string]interface{}{
 			"canceled_at": now,
 			"updated_at":  now,
@@ -388,6 +391,9 @@ func (s *OrderService) cancelSingleOrderInTx(tx ordercontract.Transaction, order
 	if order == nil {
 		return ErrOrderNotFound
 	}
+	if err := ReleaseSMSCapacity(tx, order); err != nil {
+		return err
+	}
 	orderStore := tx.Orders()
 	productRepo := tx.Products()
 	productSKURepo := tx.ProductSKUs()
@@ -495,6 +501,9 @@ func ReopenCanceledOrderInTx(tx ordercontract.Transaction, order *orderdomain.Or
 	}
 	if order.ParentID != nil || order.PaidAt != nil || order.Status != constants.OrderStatusCanceled {
 		return ErrOrderStatusInvalid
+	}
+	if err := ReserveSMSCapacity(tx, order); err != nil {
+		return err
 	}
 
 	orderStore := tx.Orders()

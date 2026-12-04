@@ -1,13 +1,7 @@
 <template>
-  <div class="rounded-2xl border bg-card p-7 shadow-sm">
-    <h3 class="text-lg font-bold text-foreground">
-      {{ requiresOldPassword ? t('personalCenter.security.passwordTitle') : t('personalCenter.security.setPasswordTitle') }}
-    </h3>
-    <p class="mt-1 text-sm text-muted-foreground">
-      {{ requiresOldPassword ? t('personalCenter.security.passwordSubtitle') : t('personalCenter.security.setPasswordSubtitle') }}
-    </p>
-
-    <form class="mt-6 space-y-6" @submit.prevent="$emit('submit')">
+  <SecuritySectionCard section="password" :title="requiresOldPassword ? t('personalCenter.security.passwordTitle') : t('personalCenter.security.setPasswordTitle')"
+    :description="requiresOldPassword ? t('personalCenter.security.passwordSubtitle') : t('personalCenter.security.setPasswordSubtitle')" :icon="KeyRound">
+    <form class="space-y-5" @submit.prevent="$emit('submit')">
       <div v-if="requiresOldPassword">
         <Label class="mb-2 block">{{ t('personalCenter.security.currentPasswordLabel') }}</Label>
         <Input
@@ -53,11 +47,13 @@
         </Button>
       </div>
     </form>
-  </div>
+  </SecuritySectionCard>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { KeyRound } from 'lucide-vue-next'
+import SecuritySectionCard from './SecuritySectionCard.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'

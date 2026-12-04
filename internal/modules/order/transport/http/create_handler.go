@@ -58,6 +58,7 @@ type OrderPaymentCreator interface {
 
 // CreateOrderAndPayRequest 创建订单并发起支付请求
 type CreateOrderAndPayRequest struct {
+	AccountTeamID       uint                    `json:"account_team_id"`
 	Items               []OrderItemRequest      `json:"items" binding:"required"`
 	CouponCode          string                  `json:"coupon_code"`
 	AffiliateCode       string                  `json:"affiliate_code"`
@@ -109,6 +110,7 @@ func (h *CreateHandler) CreateOrder(c *gin.Context) {
 	}
 
 	order, err := h.orders.CreateOrder(CreateOrderInput{
+		AccountTeamID:       req.AccountTeamID,
 		UserID:              uid,
 		Tenant:              tenantFromRequest(c),
 		Items:               mapOrderItems(req.Items),
@@ -174,6 +176,7 @@ func (h *CreateHandler) CreateOrderAndPay(c *gin.Context) {
 	}
 
 	order, err := h.orders.CreateOrder(CreateOrderInput{
+		AccountTeamID:       req.AccountTeamID,
 		UserID:              uid,
 		Tenant:              tenantFromRequest(c),
 		Items:               mapOrderItems(req.Items),

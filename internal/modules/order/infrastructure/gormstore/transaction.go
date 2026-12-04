@@ -1,6 +1,10 @@
 package gormstore
 
 import (
+	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
+	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
+	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
+	smsstore "github.com/dujiao-next/internal/modules/smsreceive/infrastructure/gormstore"
 	"strings"
 	"time"
 
@@ -120,3 +124,7 @@ func (s *Store) WithinTransaction(fn func(ordercontract.Transaction) error) erro
 		return fn(useTransaction(tx, s.guestCredentialSecret))
 	})
 }
+
+func (tx transaction) TeamOrders() teamcontract.OrderStore { return teamstore.New(tx.db) }
+
+func (tx transaction) SMSCapacity() smscontract.SalesTransaction { return smsstore.New(tx.db) }

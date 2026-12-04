@@ -39,6 +39,7 @@ import (
 	broadcastapp "github.com/dujiao-next/internal/modules/telegram/broadcast/application"
 	notifyapp "github.com/dujiao-next/internal/modules/telegram/notify/application"
 	notifybotapi "github.com/dujiao-next/internal/modules/telegram/notify/infrastructure/botapi"
+	guestcashapp "github.com/dujiao-next/internal/modules/wallet/guestcash/application"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 )
 
@@ -108,6 +109,7 @@ func (c *Container) initIntegrationServices() {
 		ExternalIdentityStore:   c.ExternalIdentityStore,
 		Queue:                   paymentqueue.New(c.QueueClient),
 		WalletService:           c.WalletService,
+		GuestCashRecorder:       guestcashapp.New(c.WalletService),
 		SettingService:          c.SettingService,
 		DefaultEmailConfig:      c.Config.Email,
 		ExpireMinutes:           c.Config.Order.PaymentExpireMinutes,

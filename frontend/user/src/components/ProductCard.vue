@@ -27,12 +27,13 @@
           <span v-if="flag" class="pcard-flag shrink-0 max-md:hidden" :class="flag.class">{{ flag.label }}</span>
         </h3>
         <!-- 小屏没有独立的列，交付方式和库存并到标题下面 -->
+        <SmsCapacityLabel :product="product" />
         <p v-if="description" class="mt-0.5 truncate text-[13px] text-muted-foreground max-md:hidden">{{ description }}</p>
         <p class="mt-1 flex items-center gap-1.5 truncate text-xs text-muted-foreground empty:hidden">
           <span class="inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap md:hidden">
-            <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
+            <Zap v-if="displayFulfillmentType(product) === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
             <Clock v-else class="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-            {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+            {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
           </span>
           <span class="shrink-0 md:hidden" :class="stock.text">{{ getStockStatusLabel(product) }}</span>
           <span v-for="(tag, tagIndex) in (product.tags ?? []).slice(0, maxTags)" :key="tagIndex" class="truncate rounded bg-card px-1.5 leading-5 max-md:hidden">
@@ -46,9 +47,9 @@
       <span
         class="inline-flex h-6 items-center gap-1 rounded-full bg-card px-2.5 text-xs font-medium text-foreground"
       >
-        <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
+        <Zap v-if="displayFulfillmentType(product) === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
         <Clock v-else class="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-        {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+        {{ getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
       </span>
     </span>
 
@@ -74,7 +75,7 @@
       class="prow-buy inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-foreground text-[13px] font-semibold text-background disabled:pointer-events-none disabled:bg-secondary disabled:text-muted-foreground max-md:w-9"
       :aria-label="mise ? t('mise.details') : t('products.quickBuyAria')"
       :disabled="soldOut && !mise"
-      @click.stop="mise ? $emit('click', product.slug) : $emit('quickBuy', product)"
+      @click.stop="mise ? $emit('click', product.slug) : isSmsProduct(product) ? smsRouter.push(`/products/${encodeURIComponent(product.slug)}`) : $emit('quickBuy', product)"
       @keydown.enter.stop
     >
       <ArrowRight v-if="mise" class="size-4" aria-hidden="true" />
@@ -110,7 +111,7 @@
             class="rounded-md px-2 py-0.5 text-xs font-semibold"
             :class="mise ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-100' : 'bg-card text-foreground'"
           >
-            {{ mise ? t('mise.supplier') : getFulfillmentTypeLabel(product.fulfillment_type) }}
+            {{ mise ? t('mise.supplier') : getFulfillmentTypeLabel(displayFulfillmentType(product)) }}
           </span>
           <span v-if="flag" class="pcard-flag" :class="flag.class">{{ flag.label }}</span>
         </div>
@@ -144,12 +145,12 @@
       </div>
     </router-link>
     <button
-      v-if="!mise"
+      v-if="!mise && !isSmsProduct(product)"
       type="button"
       class="absolute bottom-3 right-3 grid size-9 place-items-center rounded-lg bg-secondary text-foreground transition-colors hover:bg-sky-100 hover:text-sky-800 disabled:opacity-40 dark:hover:bg-sky-900 dark:hover:text-sky-100 sm:bottom-4 sm:right-4"
       :aria-label="t('products.quickBuyAria')"
       :disabled="soldOut"
-      @click="$emit('quickBuy', product)"
+      @click="isSmsProduct(product) ? smsRouter.push(`/products/${encodeURIComponent(product.slug)}`) : $emit('quickBuy', product)"
     >
       <ShoppingCart class="size-4" aria-hidden="true" />
     </button>
@@ -157,11 +158,17 @@
 </template>
 
 <script lang="ts">
+import { displayFulfillmentType } from '@/utils/smsReceive'
+
 /** 列表模式的列：商品 | 交付方式 | 库存 | 价格 | 购买。表头和每一行共用，才能对齐 */
 export const rowColsClass = 'md:grid md:grid-cols-[minmax(0,1fr)_6.5rem_8.5rem_8rem_5.25rem]'
 </script>
 
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
+import { isSmsProduct, smsImageFallback } from '@/utils/smsCapacity'
+import SmsCapacityLabel from '@/components/SmsCapacityLabel.vue'
+
 import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, Clock, ShoppingCart, Zap } from 'lucide-vue-next'
@@ -170,6 +177,7 @@ import { formatSkuSpecValues } from '../utils/sku'
 import { getFirstImageUrl, getImageUrl, placeholderHue } from '../utils/image'
 import { useLocalized, useProductLabels } from '../composables/useProduct'
 
+const smsRouter = useRouter()
 const props = withDefaults(defineProps<{
   product: any
   maxTags?: number
@@ -248,7 +256,7 @@ const attemptIdx = ref(0)
 
 const imageCandidates = computed<string[]>(() => {
   const arr: string[] = []
-  const primary = getFirstImageUrl(props.product?.images)
+  const primary = getFirstImageUrl(props.product?.images) || smsImageFallback(props.product)
   if (primary) arr.push(primary)
   const categoryIcon = props.product?.category?.icon
   if (categoryIcon) {

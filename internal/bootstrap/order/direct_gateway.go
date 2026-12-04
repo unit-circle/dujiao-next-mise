@@ -10,9 +10,11 @@ import (
 
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/constants"
+	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
 	orderapp "github.com/dujiao-next/internal/modules/order/application/directquote"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	ordertransport "github.com/dujiao-next/internal/modules/order/transport/http/directquote"
+	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/dujiao-next/internal/shared/misequote"
 	"github.com/dujiao-next/internal/upstream"
 )
@@ -22,7 +24,9 @@ type directGateway struct{ c *container.Container }
 var directCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
 
 func NewDirectQuoteHandler(c *container.Container) *ordertransport.DirectQuoteHandler {
-	return ordertransport.NewDirectQuoteHandler(orderapp.NewDirectQuoteService(directGateway{c}, c.OrderService, c.Config.UserJWT.SecretKey))
+	service := orderapp.NewDirectQuoteService(directGateway{c}, c.OrderService, c.Config.UserJWT.SecretKey)
+	service.SetTeamAccess(teamstore.New(gormdb.DB))
+	return ordertransport.NewDirectQuoteHandler(service)
 }
 
 func (g directGateway) adapter(connectionID uint) (*upstream.MisebakoAdapter, error) {

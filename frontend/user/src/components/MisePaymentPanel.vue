@@ -42,6 +42,7 @@ watch(() => ({
 <template>
   <section class="mise-payment-panel" :aria-busy="loading || submitting">
     <h2>{{ t('mise.stepPayment') }}</h2>
+    <p v-if="order?.account_team_id" class="mise-payment-muted">{{ t('accountConsole.teamPurchaseHint') }}</p>
     <p v-if="loading" class="mise-payment-muted" role="status">{{ t('common.loading') }}</p>
     <div v-else-if="!order" class="mise-payment-message" role="alert">
       <p>{{ t('payment.orderNotFound') }}</p>
