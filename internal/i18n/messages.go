@@ -16,6 +16,10 @@ const (
 
 var messages = map[string]map[string]string{
 	LocaleZH: {
+		"error.funding_request":                          "上游充值操作未完成，请刷新充值记录核对状态。",
+		"error.funding_active":                           "已有一笔充值正在处理。",
+		"error.funding_keys":                             "欧易连接失败，请核对凭据、读取权限和 IP 配置。",
+		"error.funding_settings":                         "请检查金额、收款地址和自动补款限额。",
 		"error.aftersales_invalid":                       "请检查退款申请内容",
 		"error.aftersales_not_found":                     "未找到该退款申请",
 		"error.aftersales_conflict":                      "退款状态已更新，请刷新后重试",
@@ -462,6 +466,10 @@ var messages = map[string]map[string]string{
 		"error.invalid_product_status":              "无效的商品状态参数",
 	},
 	LocaleTW: {
+		"error.funding_request":                          "上游儲值操作未完成，請重新整理記錄核對狀態。",
+		"error.funding_active":                           "已有一筆儲值正在處理。",
+		"error.funding_keys":                             "歐易連線失敗，請核對憑證、讀取權限與 IP 設定。",
+		"error.funding_settings":                         "請檢查金額、收款地址與自動儲值限額。",
 		"error.aftersales_invalid":                       "請檢查退款申請內容",
 		"error.aftersales_not_found":                     "未找到該退款申請",
 		"error.aftersales_conflict":                      "退款狀態已更新，請重新整理後重試",
@@ -908,6 +916,10 @@ var messages = map[string]map[string]string{
 		"error.invalid_product_status":              "無效的商品狀態參數",
 	},
 	LocaleEN: {
+		"error.funding_request":                          "Top-up operation incomplete. Refresh history to check its status.",
+		"error.funding_active":                           "A top-up is already in progress.",
+		"error.funding_keys":                             "OKX connection failed. Check credentials, read access and IP settings.",
+		"error.funding_settings":                         "Check the amounts, receiving address and automatic top-up limit.",
 		"error.aftersales_invalid":                       "Please check the refund request details",
 		"error.aftersales_not_found":                     "Refund request not found",
 		"error.aftersales_conflict":                      "Refund status has changed. Refresh and try again",

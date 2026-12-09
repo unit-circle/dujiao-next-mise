@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	aftersalesbootstrap "github.com/dujiao-next/internal/bootstrap/aftersales"
+	"github.com/dujiao-next/internal/bootstrap/upstreamfunding"
 
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver"
@@ -47,6 +48,7 @@ func BuildRunner(cfg *config.Config, mode string) (*Runner, error) {
 		services = append(services, walletwithdrawbootstrap.NewAlertWorker(walletwithdrawbootstrap.NewService(dependencies)))
 		services = append(services, smsreceivebootstrap.NewWorker(dependencies))
 		services = append(services, aftersalesbootstrap.NewWorker(dependencies))
+		services = append(services, upstreamfunding.NewWorker(upstreamfunding.New(dependencies)))
 	}
 
 	// 如果没有服务被启动（例如模式错误或配置导致都没起），应该报错或至少打日志

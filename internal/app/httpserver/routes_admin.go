@@ -8,6 +8,7 @@ import (
 	aftersalesbootstrap "github.com/dujiao-next/internal/bootstrap/aftersales"
 	settingsbootstrap "github.com/dujiao-next/internal/bootstrap/settingshttp"
 	smsreceivebootstrap "github.com/dujiao-next/internal/bootstrap/smsreceive"
+	"github.com/dujiao-next/internal/bootstrap/upstreamfunding"
 	walletwithdrawbootstrap "github.com/dujiao-next/internal/bootstrap/walletwithdraw"
 	"github.com/dujiao-next/internal/config"
 	adproxytransport "github.com/dujiao-next/internal/modules/adproxy/transport/http"
@@ -195,6 +196,7 @@ func registerAdminRoutes(
 	// API 凭证审核管理
 	apicredentialtransport.RegisterAdminRoutes(authorized, adminApiCredentialHandler)
 
+	upstreamfunding.Register(paymentProtected, c)
 	// 站点对接连接管理
 	siteconnectiontransport.RegisterAdminRoutes(authorized, siteconnectiontransport.NewAdminHandler(
 		c.SiteConnectionService,

@@ -1,9 +1,11 @@
+import { fundingMessages } from './upstreamFunding'
 import { afterSalesMessages } from './afterSales'
 import { smsReceiveMessages } from './smsReceive'
 import { createI18n } from 'vue-i18n'
 
 const messages = {
   'zh-CN': {
+    funding: fundingMessages['zh-CN'],
     smsReceive: smsReceiveMessages['zh-CN'],
     afterSales: afterSalesMessages['zh-CN'],
     // wallet-console-start
@@ -4836,6 +4838,7 @@ const messages = {
     },
   },
   'zh-TW': {
+    funding: fundingMessages['zh-TW'],
     smsReceive: smsReceiveMessages['zh-TW'],
     afterSales: afterSalesMessages['zh-TW'],
     // wallet-console-start
@@ -9668,6 +9671,7 @@ const messages = {
     },
   },
   'en-US': {
+    funding: fundingMessages['en-US'],
     smsReceive: smsReceiveMessages['en-US'],
     afterSales: afterSalesMessages['en-US'],
     // wallet-console-start

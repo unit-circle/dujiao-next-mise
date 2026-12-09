@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from "@/stores/auth"
+import UpstreamFunding from "./UpstreamFunding.vue"
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -16,6 +18,8 @@ import { confirmAction } from '@/utils/confirm'
 import { notifyError, notifySuccess } from '@/utils/notify'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 
+const authStore = useAdminAuthStore()
+const fundingId = ref<number | null>(null)
 const { t } = useI18n()
 const loading = ref(true)
 const connections = ref<AdminSiteConnection[]>([])
@@ -398,6 +402,7 @@ onMounted(() => {
       <Button class="w-full sm:w-auto" @click="openCreateModal">{{ t('siteConnections.createButton') }}</Button>
     </div>
 
+    <UpstreamFunding v-if="fundingId" :key="fundingId" :connection-id="fundingId" @close="fundingId = null" />
     <div class="rounded-xl border border-border bg-card overflow-x-auto">
       <Table class="min-w-[900px]">
         <TableHeader class="border-b border-border bg-muted/40 text-xs uppercase text-muted-foreground">
@@ -445,6 +450,7 @@ onMounted(() => {
             <TableCell class="min-w-[80px] px-6 py-4 text-xs text-muted-foreground">{{ formatTime(conn.last_ping_at) }}</TableCell>
             <TableCell class="min-w-[160px] px-6 py-4 text-right">
               <div class="flex flex-wrap items-center justify-end gap-2">
+                <Button v-if="conn.protocol === 'misebako' && authStore.hasPermission('GET:/admin/upstream-funding/' + conn.id)" size="sm" variant="outline" @click="fundingId = conn.id">{{ t('funding.title') }}</Button>
                 <Button size="sm" variant="outline" @click="openEditModal(conn)">{{ t('admin.common.edit') }}</Button>
                 <Button
                   size="sm"
