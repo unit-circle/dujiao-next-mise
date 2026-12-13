@@ -7,7 +7,9 @@ type FundingPolicy struct {
 	ConnectionID    uint   `gorm:"primaryKey;autoIncrement:false" json:"connection_id"`
 	SupplierKeyHash string `gorm:"uniqueIndex" json:"-"`
 	Secrets         string `json:"-"`
+	BitgetSecrets   string `json:"-"`
 	Address         string `json:"address"`
+	BitgetAddress   string `json:"bitget_address"`
 	Enabled         bool   `json:"enabled"`
 	Threshold       string `json:"threshold"`
 	Target          string `json:"target"`

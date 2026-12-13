@@ -11,7 +11,8 @@ type Store struct{ db *gorm.DB }
 
 func New(db *gorm.DB) *Store { return &Store{db: db} }
 
-var ErrFundingConflict = errors.New("funding state changed")
+var ErrFundingConflict = d.ErrFundingConflict
+var ErrWithdrawalInFlight = errors.New("withdrawal in flight")
 
 func (r *Store) FundingPolicy(id uint) (d.FundingPolicy, error) {
 	p := d.FundingPolicy{ConnectionID: id}
@@ -27,11 +28,50 @@ func (r *Store) SaveFundingPolicy(p d.FundingPolicy) error {
 	if prev == 0 {
 		return r.db.Create(&p).Error
 	}
-	res := r.db.Model(&p).Where("revision = ?", prev).Select("*").Updates(&p)
-	if res.Error != nil {
-		return res.Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var current d.FundingPolicy
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "connection_id = ?", p.ConnectionID).Error; err != nil {
+			return err
+		}
+		if current.Revision != prev {
+			return ErrFundingConflict
+		}
+		// A pending receipt must be looked up with the account that sent the request.
+		if current.Secrets != p.Secrets {
+			for _, model := range []any{&d.FundingOrder{}, &d.BitgetWithdrawal{}} {
+				var count int64
+				if err := tx.Model(model).Where("connection_id = ? AND state IN ?", p.ConnectionID, []string{"submitting", "sent"}).Count(&count).Error; err != nil {
+					return err
+				}
+				if count > 0 {
+					return ErrWithdrawalInFlight
+				}
+			}
+		}
+		res := tx.Model(&p).Where("revision = ?", prev).Select("*").Omit("BitgetSecrets").Updates(&p)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrFundingConflict
+		}
+		return nil
+	})
+}
+
+// Updating a read-only credential must not invalidate a pending withdrawal preview.
+func (r *Store) SaveBitgetCredentials(p d.FundingPolicy, encrypted string) error {
+	if p.Revision == 0 {
+		p.BitgetSecrets = encrypted
+		return r.SaveFundingPolicy(p)
 	}
-	if res.RowsAffected != 1 {
+	result := r.db.Model(&d.FundingPolicy{}).
+		Where("connection_id = ? AND revision = ? AND COALESCE(bitget_secrets, '') = ?", p.ConnectionID, p.Revision, p.BitgetSecrets).
+		Update("bitget_secrets", encrypted)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
 		return ErrFundingConflict
 	}
 	return nil
@@ -53,6 +93,42 @@ func (r *Store) ActiveFunding(id uint) (d.FundingOrder, error) {
 		err = nil
 	}
 	return row, err
+}
+func (r *Store) OrderForConnection(conn uint, id string) (d.FundingOrder, error) {
+	var o d.FundingOrder
+	err := r.db.Where("connection_id = ? AND id = ?", conn, id).Take(&o).Error
+	return o, err
+}
+func (r *Store) ReadyIssue(id, issue string) error {
+	return r.db.Model(&d.FundingOrder{}).Where("id = ? AND state = ?", id, "ready").Update("issue", issue).Error
+}
+func (r *Store) PendingIssue(id, issue string) error {
+	return r.db.Model(&d.FundingOrder{}).Where("id = ? AND state = ?", id, "submitting").Update("issue", issue).Error
+}
+func (r *Store) FirstLookupEmpty(id string) error {
+	return r.db.Model(&d.FundingOrder{}).Where("id = ? AND state = ? AND COALESCE(issue,'') = ''", id, "submitting").Update("issue", "no_record").Error
+}
+func (r *Store) CompareReviewIssue(row d.FundingOrder, issue string) error {
+	return r.db.Model(&d.FundingOrder{}).Where("id = ? AND state = ? AND COALESCE(issue,'') = ?", row.ID, "submitting", row.Issue).Update("issue", issue).Error
+}
+func (r *Store) ReleaseReviewed(row d.FundingOrder, revision uint) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var p d.FundingPolicy
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&p, "connection_id = ?", row.ConnectionID).Error; err != nil {
+			return err
+		}
+		if p.Enabled || p.Revision != revision {
+			return ErrFundingConflict
+		}
+		res := tx.Model(&d.FundingOrder{}).Where("id = ? AND slot = ? AND state = ? AND automatic = ? AND COALESCE(withdrawal_id,'') = ''", row.ID, row.ConnectionID, "submitting", false).Updates(map[string]any{"state": "review_closed", "slot": nil})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrFundingConflict
+		}
+		return nil
+	})
 }
 func (r *Store) ReserveFunding(row *d.FundingOrder) error { return r.db.Create(row).Error }
 func (r *Store) MoveFunding(row d.FundingOrder, from string) error {

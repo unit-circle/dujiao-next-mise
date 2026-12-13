@@ -120,6 +120,7 @@ func AutoMigrate() error {
 		&siteconnectiondomain.ExternalRef{},
 		&fundingdomain.FundingPolicy{},
 		&fundingdomain.FundingOrder{},
+		&fundingdomain.BitgetWithdrawal{},
 		&mappingdomain.Mapping{},
 		&mappingdomain.SKUMapping{},
 		&procurementdomain.Order{},

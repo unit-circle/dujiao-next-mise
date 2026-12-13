@@ -10,12 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
 	"github.com/shopspring/decimal"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -23,10 +23,10 @@ import (
 const SupplierOrigin = "https://getcodex.plus"
 const CashierOrigin = "https://gmpay.getcodex.plus"
 const exchange = "https://www.okx.com"
-const PolygonUSDT = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+const PolygonUSDT = d.PolygonUSDT
 
 var identifier = regexp.MustCompile("^[a-zA-Z0-9_-]{1,100}$")
-var AddressPattern = regexp.MustCompile("^0x[0-9a-fA-F]{40}$")
+var AddressPattern = d.PolygonAddressPattern
 
 type Credentials struct {
 	Key        string `json:"key"`
@@ -83,17 +83,21 @@ func (g Client) Request(ctx context.Context, origin, path string, body any, key 
 	default:
 		return errors.New("origin")
 	}
+	diagnose := origin == exchange && (path == balancePath || path == currencyPath || withdrawalPath(path))
 	resp, err := g.client.Do(req)
 	if err != nil {
+		if diagnose {
+			return balanceTransportError(err)
+		}
 		return errors.New("network")
 	}
 	defer resp.Body.Close()
+	if diagnose {
+		return decodeBalanceResponse(resp, out)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if origin == SupplierOrigin && (resp.StatusCode == 401 || resp.StatusCode == 403) {
 			return errors.New("supplier_denied")
-		}
-		if origin == exchange && path == "/api/v5/asset/withdrawal" && (resp.StatusCode == 401 || resp.StatusCode == 403) {
-			return errors.New("withdrawal_denied")
 		}
 		return errors.New("gateway")
 	}
@@ -108,19 +112,18 @@ func (g Client) OKX(ctx context.Context, path string, input, out any) error {
 		return err
 	}
 	if env.Code != "0" {
-		// Only explicit authorization/parameter rejections are safe to release.
-		// Timeouts and undocumented responses stay under read-only reconciliation.
-		if path == "/api/v5/asset/withdrawal" && (env.Code == "50110" || env.Code == "50111" || env.Code == "50113" || env.Code == "51000" || env.Code == "58229" || env.Code == "58350" || env.Code == "58355") {
-			return errors.New("withdrawal_denied")
-		}
 		return errors.New("okx_rejected")
 	}
 	return json.Unmarshal(env.Data, out)
 }
 func (g Client) AvailableUSDT(ctx context.Context) (string, error) {
 	var rows []struct{ Ccy, AvailBal string }
-	if err := g.OKX(ctx, "/api/v5/asset/balances?ccy=USDT", nil, &rows); err != nil {
-		return "", err
+	if err := g.OKX(ctx, balancePath, nil, &rows); err != nil {
+		var diag *BalanceError
+		if errors.As(err, &diag) {
+			return "", diag
+		}
+		return "", &BalanceError{Kind: "response"}
 	}
 	if len(rows) == 0 {
 		return "0", nil
@@ -133,7 +136,7 @@ func (g Client) AvailableUSDT(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("invalid_balance")
+	return "", &BalanceError{Kind: "response"}
 }
 func (g Client) SupplierBalance(ctx context.Context) (decimal.Decimal, error) {
 	var w struct{ Currency, Available string }
@@ -195,38 +198,11 @@ func (g Client) Invoice(ctx context.Context, id string, selectNetwork bool) (Inv
 	return env.Data, err
 }
 
-type network struct {
-	Ccy, Chain, CtAddr, Fee, FeeCcy, MinWd, MaxWd, WdTickSz, BurningFeeRate string
-	CanWd                                                                   bool
-}
-
-func (g Client) WithdrawalTerms(ctx context.Context, net decimal.Decimal) (network, decimal.Decimal, error) {
-	var rows []network
-	if err := g.OKX(ctx, "/api/v5/asset/currencies?ccy=USDT", nil, &rows); err != nil {
-		return network{}, decimal.Zero, err
-	}
-	for _, r := range rows {
-		if !r.CanWd || r.Ccy != "USDT" || !strings.EqualFold(r.Chain, "USDT-Polygon") || !strings.EqualFold(r.CtAddr, PolygonUSDT) || (r.FeeCcy != "" && r.FeeCcy != "USDT") {
-			continue
-		}
-		fee, e := decimal.NewFromString(r.Fee)
-		min, e2 := decimal.NewFromString(r.MinWd)
-		max, e3 := decimal.NewFromString(r.MaxWd)
-		if r.BurningFeeRate != "" {
-			burn, err := decimal.NewFromString(r.BurningFeeRate)
-			if err != nil || !burn.IsZero() {
-				continue
-			}
-		}
-		precision, e4 := strconv.Atoi(r.WdTickSz)
-		if e4 != nil || precision < 0 || precision > 18 || !net.Equal(net.Round(int32(precision))) || e != nil || e2 != nil || e3 != nil || fee.IsNegative() || net.LessThan(min) || net.GreaterThan(max) {
-			break
-		}
-		return r, fee, nil
-	}
-	return network{}, decimal.Zero, errors.New("network_limits")
-}
 func (g Client) Credited(ctx context.Context, id string) (bool, error) {
+	status, err := g.TopupStatus(ctx, id)
+	return status == "CREDITED", err
+}
+func (g Client) TopupStatus(ctx context.Context, id string) (string, error) {
 	path := "/api/v1/topups"
 	for i := 0; i < 100; i++ {
 		var page struct {
@@ -234,17 +210,17 @@ func (g Client) Credited(ctx context.Context, id string) (bool, error) {
 			Older string
 		}
 		if err := g.Request(ctx, SupplierOrigin, path, nil, "", &page); err != nil {
-			return false, err
+			return "", err
 		}
 		for _, item := range page.Items {
 			if item.ID == id {
-				return item.Status == "CREDITED", nil
+				return item.Status, nil
 			}
 		}
 		if page.Older == "" {
-			return false, nil
+			return "", nil
 		}
 		path = "/api/v1/topups?before=" + url.QueryEscape(page.Older)
 	}
-	return false, errors.New("history")
+	return "", errors.New("history")
 }

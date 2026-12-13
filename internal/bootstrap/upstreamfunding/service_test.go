@@ -51,7 +51,7 @@ func setup(t *testing.T) *fixture {
 	sql, _ := db.DB()
 	sql.SetMaxOpenConns(1)
 	t.Cleanup(func() { sql.Close() })
-	if e = db.AutoMigrate(&conn.Connection{}, &d.FundingPolicy{}, &d.FundingOrder{}); e != nil {
+	if e = db.AutoMigrate(&conn.Connection{}, &d.FundingPolicy{}, &d.FundingOrder{}, &d.BitgetWithdrawal{}); e != nil {
 		t.Fatal(e)
 	}
 	cfg := &config.Config{}
@@ -163,6 +163,74 @@ func (f *fixture) row(t *testing.T) d.FundingOrder {
 	}
 	return o
 }
+
+func TestBackgroundWalletBatchOnlyReadsWithdrawal(t *testing.T) {
+	f := setup(t)
+	f.config(t, false)
+	row := d.BitgetWithdrawal{ID: "oldrow", ClientID: "Woldrow", State: "sent", WithdrawalID: "w1", ConnectionID: f.id, Slot: &f.id}
+	if err := f.s.db.ReserveBitget(&row); err != nil {
+		t.Fatal(err)
+	}
+	f.clientID = row.ClientID
+	requests := 0
+	original := f.s.client.Transport
+	f.s.client.Transport = mockRoundTrip(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.Method != "GET" || r.URL.Host != "www.okx.com" || r.URL.RequestURI() != "/api/v5/asset/withdrawal-history?clientId=Woldrow" {
+			t.Fatal("unexpected automated operation", r.Method, r.URL)
+		}
+		return original.RoundTrip(r)
+	})
+	worker := NewWorker(f.s)
+	worker.checkWalletBatch(t.Context())
+	worker.checkWalletBatch(t.Context())
+	result, err := f.s.db.BitgetByID(f.id, row.ID)
+	if err != nil || requests != 1 || result.State != "completed" || result.ReceiptState != "unconfigured" || result.ReceivedAt != nil || result.Slot != nil || f.paid.Load() != 0 {
+		t.Fatal(result, requests, err)
+	}
+}
+func TestFundingTracksTermsIssueBeforeAnyWithdrawal(t *testing.T) {
+	for _, stage := range []string{"preview", "recheck"} {
+		t.Run(stage, func(t *testing.T) {
+			f := setup(t)
+			p := f.config(t, true)
+			original := f.s.client.Transport
+			if stage == "recheck" {
+				if err := f.s.tick(t.Context(), p); err != nil || f.row(t).State != "ready" {
+					t.Fatal("expected an unsubmitted preview", err)
+				}
+			}
+			f.s.client.Transport = mockRoundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/v5/asset/currencies" {
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":"50120","msg":"private","data":[]}`))}, nil
+				}
+				return original.RoundTrip(r)
+			})
+			err := f.s.tick(t.Context(), p)
+			row := f.row(t)
+			if row.Issue != "terms:api:50120" || f.paid.Load() != 0 || row.WithdrawalID != "" {
+				t.Fatal("expected only a sanitized diagnostic", row.Issue)
+			}
+			if stage == "preview" {
+				if err != nil || row.State != "blocked" {
+					t.Fatal("unsafe preview", row.State, err)
+				}
+				return
+			}
+			if err == nil || row.State != "ready" {
+				t.Fatal("recheck should preserve preview", row.State, err)
+			}
+			f.s.client.Transport = original
+			if err := f.s.tick(t.Context(), p); err != nil || f.paid.Load() != 1 || f.row(t).Issue != "" {
+				t.Fatal("unexpected result after successful mock recheck", err)
+			}
+			if err := f.s.db.ReadyIssue(row.ID, "terms:timeout"); err != nil || f.row(t).Issue != "" {
+				t.Fatal("stale terms response affected a submitted order", err)
+			}
+		})
+	}
+}
+
 func TestAutoFundingRecoversWithoutSecondWithdrawal(t *testing.T) {
 	f := setup(t)
 	p := f.config(t, true)

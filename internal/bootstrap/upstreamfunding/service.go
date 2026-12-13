@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/crypto"
+	fundingapp "github.com/dujiao-next/internal/modules/upstreamfunding/application"
 	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
 	gw "github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/gateway"
 	store "github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/gormstore"
@@ -52,20 +53,70 @@ func (s *Service) gateway(id uint, p d.FundingPolicy) (gw.Client, error) {
 type settings struct {
 	gw.Credentials
 	Address, Threshold, Target string
+	BitgetAddress              string `json:"bitget_address"`
 	AutoLimit                  string `json:"auto_limit"`
 	Enabled                    bool
 	Revision                   uint
 }
 
+func (s *Service) storedWalletReader(p d.FundingPolicy) (*gw.BitgetReader, error) {
+	if p.BitgetSecrets == "" {
+		return nil, nil
+	}
+	raw, err := s.c.SiteConnectionService.DecryptSecret(p.BitgetSecrets)
+	if err != nil {
+		return nil, err
+	}
+	var keys gw.BitgetCredentials
+	if err = json.Unmarshal([]byte(raw), &keys); err != nil || keys.Key == "" || keys.Secret == "" {
+		return nil, errors.New("bitget_credentials")
+	}
+	return gw.NewBitgetReader(s.client, keys), nil
+}
+
+func (s *Service) bitgetReader(p d.FundingPolicy) (fundingapp.WalletReceiptReader, error) {
+	reader, err := s.storedWalletReader(p)
+	if err != nil || reader == nil {
+		return nil, err
+	}
+	return reader, nil
+}
+
+func (s *Service) configureWalletReader(ctx context.Context, p d.FundingPolicy, g gw.Client, keys gw.BitgetCredentials, revision uint) error {
+	if p.Revision != revision {
+		return store.ErrFundingConflict
+	}
+	keys.Key, keys.Secret = strings.TrimSpace(keys.Key), strings.TrimSpace(keys.Secret)
+	if keys.Key == "" && keys.Secret == "" {
+		reader, err := s.storedWalletReader(p)
+		if err != nil {
+			return err
+		}
+		if reader == nil {
+			return errors.New("bitget_credentials")
+		}
+		return reader.TestConnection(ctx)
+	}
+	if keys.Key == "" || keys.Secret == "" || len(keys.Key) > 512 || len(keys.Secret) > 1024 {
+		return errors.New("bitget_credentials")
+	}
+	if err := gw.NewBitgetReader(s.client, keys).TestConnection(ctx); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	encrypted, err := crypto.Encrypt(crypto.DeriveKey(s.c.Config.App.SecretKey), string(raw))
+	if err != nil {
+		return err
+	}
+	p.SupplierKeyHash = g.SupplierKeyHash()
+	return s.db.SaveBitgetCredentials(p, encrypted)
+}
+
 func number(v string, precision int32) (decimal.Decimal, error) {
-	if len(v) == 0 || len(v) > 20 || strings.Trim(v, "0123456789.") != "" {
-		return decimal.Zero, errors.New("amount")
-	}
-	n, e := decimal.NewFromString(v)
-	if e != nil || !n.IsPositive() || !n.Equal(n.Round(precision)) || n.GreaterThan(decimal.NewFromInt(999999999)) {
-		return decimal.Zero, errors.New("amount")
-	}
-	return n, nil
+	return d.ParseAmount(v, precision)
 }
 func (s *Service) configure(ctx context.Context, id uint, in settings) error {
 	p, e := s.db.FundingPolicy(id)
@@ -80,19 +131,12 @@ func (s *Service) configure(ctx context.Context, id uint, in settings) error {
 		return e
 	}
 	if in.Key != "" || in.Secret != "" || in.Passphrase != "" {
-		active, err := s.db.ActiveFunding(id)
-		if err != nil {
-			return err
-		}
-		if active.State == "submitting" || active.State == "sent" {
-			return errors.New("active")
-		}
 		if in.Key == "" || in.Secret == "" || in.Passphrase == "" {
 			return errors.New("keys")
 		}
 		g.Keys = in.Credentials
 		if _, e = g.AvailableUSDT(ctx); e != nil {
-			return errors.New("keys")
+			return e
 		}
 		raw, e := json.Marshal(in.Credentials)
 		if e != nil {
@@ -103,24 +147,42 @@ func (s *Service) configure(ctx context.Context, id uint, in settings) error {
 			return e
 		}
 	}
-	if in.Address != "" && !gw.AddressPattern.MatchString(in.Address) {
-		return errors.New("address")
+	upstream, err := savedPolygonAddress(p.Address, in.Address)
+	if err != nil {
+		return err
+	}
+	wallet, err := savedPolygonAddress(p.BitgetAddress, in.BitgetAddress)
+	if err != nil {
+		return err
 	}
 	if in.Enabled {
 		lo, e1 := number(in.Threshold, 2)
 		hi, e2 := number(in.Target, 2)
 		_, e3 := number(in.AutoLimit, 6)
-		if e1 != nil || e2 != nil || e3 != nil || !hi.GreaterThan(lo) || in.Address == "" || p.Secrets == "" {
+		if e1 != nil || e2 != nil || e3 != nil || !hi.GreaterThan(lo) || upstream == "" || p.Secrets == "" {
 			return errors.New("settings")
 		}
 	}
 	p.SupplierKeyHash = g.SupplierKeyHash()
 	p.Enabled = in.Enabled
-	p.Address = in.Address
+	p.Address = upstream
+	p.BitgetAddress = wallet
 	p.Threshold = in.Threshold
 	p.Target = in.Target
 	p.AutoLimit = in.AutoLimit
 	return s.db.SaveFundingPolicy(p)
+}
+
+// Blank address fields keep the saved recipient, including for older admin clients.
+func savedPolygonAddress(saved, input string) (string, error) {
+	address := strings.TrimSpace(input)
+	if address == "" {
+		return saved, nil
+	}
+	if !d.PolygonRecipient(address) {
+		return "", errors.New("address")
+	}
+	return address, nil
 }
 func (s *Service) start(ctx context.Context, p d.FundingPolicy, g gw.Client, usd decimal.Decimal, auto bool, requestID string) (d.FundingOrder, error) {
 	row := d.FundingOrder{ID: requestID, ConnectionID: p.ConnectionID, Slot: &p.ConnectionID, USD: usd.StringFixed(2), Automatic: auto, State: "preparing", Revision: p.Revision}
@@ -170,7 +232,7 @@ func (s *Service) prepare(ctx context.Context, p d.FundingPolicy, g gw.Client, r
 	}
 	network, fee, e := g.WithdrawalTerms(ctx, inv.Actual)
 	if e != nil {
-		return row, s.block(&row, "network_limits")
+		return row, s.block(&row, gw.TermsIssue(e))
 	}
 	row.Address = inv.Address
 	row.Net = inv.Actual.String()
@@ -216,7 +278,19 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 	}
 	n, fee, e := g.WithdrawalTerms(ctx, inv.Actual)
 	if e != nil {
+		// A recheck can fail transiently. Keep the original preview and retry semantics.
+		if issue := gw.TermsIssue(e); row.Issue != issue {
+			if err := s.db.ReadyIssue(row.ID, issue); err != nil {
+				return err
+			}
+		}
 		return e
+	}
+	if strings.HasPrefix(row.Issue, "terms:") {
+		if err := s.db.ReadyIssue(row.ID, ""); err != nil {
+			return err
+		}
+		row.Issue = ""
 	}
 	if row.Net != inv.Actual.String() || row.Fee != fee.String() || row.Chain != n.Chain {
 		return s.block(&row, "quote_changed")
@@ -249,18 +323,22 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 		return e
 	}
 	// Persist the claim BEFORE sending. Once claimed, recovery only looks up the withdrawal.
-	var out []struct{ WdID, ClientID string }
-	e = g.OKX(ctx, "/api/v5/asset/withdrawal", map[string]string{"ccy": "USDT", "dest": "4", "amt": row.Net, "chain": row.Chain, "toAddr": row.Address, "clientId": row.ID}, &out)
+	wdID, e := g.SubmitWithdrawal(ctx, row.ID, row.Address, row.Chain, row.Net)
+	if errors.Is(e, gw.ErrWithdrawalReceipt) {
+		return s.db.PendingIssue(row.ID, "wd:response")
+	}
 	if e != nil {
-		if e.Error() == "withdrawal_denied" {
-			return s.block(&row, "okx_rejected")
+		issue := gw.WithdrawalIssue(e)
+		var diag *gw.BalanceError
+		if errors.As(e, &diag) && gw.ConfirmedRejection(diag) {
+			return s.block(&row, issue)
 		}
-		return e
+		if err := s.db.PendingIssue(row.ID, issue); err != nil {
+			return err
+		}
+		return errors.New("withdrawal_pending")
 	}
-	if len(out) != 1 || out[0].WdID == "" || out[0].ClientID != row.ID {
-		return errors.New("uncertain")
-	}
-	row.WithdrawalID = out[0].WdID
+	row.WithdrawalID = wdID
 	row.State = "sent"
 	return s.db.MoveFunding(row, "submitting")
 }
@@ -277,36 +355,42 @@ func (s *Service) reconcile(ctx context.Context, p d.FundingPolicy, g gw.Client,
 			return s.pay(ctx, p, g, row)
 		}
 	case "submitting", "sent":
-		credited, e := g.Credited(ctx, row.SupplierID)
-		if e != nil {
-			return e
-		}
+		topup, supplierErr := g.TopupStatus(ctx, row.SupplierID)
 		prev := row.State
-		if credited {
+		if topup == "CREDITED" {
 			row.Slot = nil
 			row.State = "credited"
 			return s.db.MoveFunding(row, prev)
 		}
-		var history []struct{ WdID, ClientID, State string }
-		if e = g.OKX(ctx, "/api/v5/asset/withdrawal-history?clientId="+row.ID, nil, &history); e != nil {
-			return e
+		receipt, err := g.WithdrawalReceipt(ctx, row.ID)
+		if err != nil {
+			return err
 		}
-		for _, w := range history {
-			if w.ClientID == row.ID && w.WdID != "" {
-				row.WithdrawalID = w.WdID
-				switch w.State {
-				case "-1", "-2":
-					row.State = "failed"
-					row.Slot = nil
-				default:
-					row.State = "sent"
-				}
-				if row.State != prev {
-					return s.db.MoveFunding(row, prev)
-				}
-				break
+		if receipt == nil {
+			if !row.Automatic && row.State == "submitting" && !row.Expires.IsZero() && time.Now().After(row.Expires) && supplierErr == nil {
+				review := fundingapp.ManualReview{Store: s.db, Gateway: g}
+				return review.Record(ctx, p, row, topup)
 			}
+			if row.State == "submitting" && row.Issue == "" {
+				if err := s.db.FirstLookupEmpty(row.ID); err != nil {
+					return err
+				}
+			}
+			return supplierErr
 		}
+		row.WithdrawalID = receipt.WdID
+		row.Issue = ""
+		switch receipt.State {
+		case "-1", "-2":
+			row.State = "failed"
+			row.Slot = nil
+		default:
+			row.State = "sent"
+		}
+		if row.State != prev {
+			return s.db.MoveFunding(row, prev)
+		}
+		return supplierErr
 	}
 	return nil
 }
