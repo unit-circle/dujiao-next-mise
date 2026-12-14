@@ -1,9 +1,11 @@
 import { afterSalesMessages } from './afterSales'
+import { checkoutCopyMessages } from './checkoutCopy'
 import { smsReceiveMessages } from './smsReceive'
 import { createI18n } from 'vue-i18n'
 
 const messages = {
   'zh-CN': {
+    checkoutCopy: checkoutCopyMessages['zh-CN'],
     smsReceive: smsReceiveMessages['zh-CN'],
     afterSales: afterSalesMessages['zh-CN'],
     // wallet-console-start
@@ -4836,6 +4838,7 @@ const messages = {
     },
   },
   'zh-TW': {
+    checkoutCopy: checkoutCopyMessages['zh-TW'],
     smsReceive: smsReceiveMessages['zh-TW'],
     afterSales: afterSalesMessages['zh-TW'],
     // wallet-console-start
@@ -9668,6 +9671,7 @@ const messages = {
     },
   },
   'en-US': {
+    checkoutCopy: checkoutCopyMessages['en-US'],
     smsReceive: smsReceiveMessages['en-US'],
     afterSales: afterSalesMessages['en-US'],
     // wallet-console-start

@@ -13,6 +13,8 @@ import TeamWorkspaceSelector from '../components/TeamWorkspaceSelector.vue'
 import { useAppStore } from '../stores/app'
 import { getImageUrl } from '../utils/image'
 import SafeDescriptionLinks from '../components/SafeDescriptionLinks.vue'
+import DeliveryNote from '../components/DeliveryNote.vue'
+import { useCheckoutCopy } from '../composables/useCheckoutCopy'
 import MisePaymentPanel from '../components/MisePaymentPanel.vue'
 import PaymentAmountBreakdown from '../components/payment/PaymentAmountBreakdown.vue'
 import { isMiseCatalogSku, isMiseProduct, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, MISE_CODEX_ANCHOR_SKU, miseCodexQuantity, miseCodexFixedSku, miseCodeSku, miseUpgradeSku, miseUpgradeTier, querySku } from '../utils/miseSelection'
@@ -24,6 +26,8 @@ const app = useAppStore()
 const team = useAccountTeamStore()
 const auth = useUserAuthStore()
 const { t } = useI18n()
+const { copy } = useCheckoutCopy()
+const deliveryTopNote = computed(() => copy('deliveryTopNote', ''))
 const { getLocalizedText, formatPrice, siteCurrency } = useLocalized()
 const product = ref<any>(null)
 const selectedSku = ref<any>(null)
@@ -258,17 +262,18 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
 
 <template>
   <main class="mise-checkout">
-    <RouterLink class="mise-back" :to="productLink"><ArrowLeft :size="18" />{{ t('mise.backToProduct') }}</RouterLink>
-    <h1>{{ t('checkout.title') }}</h1>
+    <RouterLink class="mise-back" :to="productLink"><ArrowLeft :size="18" />{{ copy('backToProduct') }}</RouterLink>
+    <h1>{{ copy('title', 'checkout.title') }}</h1>
     <TeamWorkspaceSelector v-if="!orderNo" />
-    <p class="mise-intro">{{ t('mise.quoteIntro') }}</p>
+    <p class="mise-intro whitespace-pre-wrap">{{ copy('intro', 'mise.quoteIntro') }}</p>
     <ol class="mise-steps" :aria-label="t('mise.direct')">
-      <li v-for="(key, index) in ['stepInfo', 'stepPayment', 'stepComplete']" :key="key" :class="{ active: currentStep === index + 1, completed: currentStep > index + 1 }" :aria-current="currentStep === index + 1 ? 'step' : undefined"><span><Check v-if="currentStep > index + 1" :size="16" /><template v-else>{{ index + 1 }}</template></span>{{ t(`mise.${key}`) }}</li>
+      <li v-for="(key, index) in ['stepInfo', 'stepPayment', 'stepComplete']" :key="key" :class="{ active: currentStep === index + 1, completed: currentStep > index + 1 }" :aria-current="currentStep === index + 1 ? 'step' : undefined"><span><Check v-if="currentStep > index + 1" :size="16" /><template v-else>{{ index + 1 }}</template></span>{{ copy(key) }}</li>
     </ol>
     <div class="mise-checkout-grid">
       <div class="mise-checkout-left">
         <section class="mise-form-card" :aria-busy="loading || busy">
-          <h2>{{ t('mise.deliveryInfo') }}</h2>
+          <h2>{{ copy('deliveryInfo') }}</h2>
+          <DeliveryNote v-if="deliveryTopNote" class="mb-5" :text="deliveryTopNote" />
           <p v-if="orderNo || state !== 'form'" class="mise-submitted"><Check :size="18" />{{ t('mise.infoSubmitted') }}</p>
           <p v-if="loading" class="mise-loading" role="status">{{ t('mise.loadingOptions') }}</p>
           <p v-if="error && !orderNo" class="mise-error" role="alert">{{ error }}</p>
@@ -286,7 +291,7 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
             </fieldset>
             <template v-if="!orderNo && state === 'form'">
               <label class="mise-consent"><input v-model="consent" type="checkbox" required :disabled="busy" />{{ t('mise.consent') }}</label>
-              <button type="submit" class="mise-primary" :disabled="busy || !consent">{{ busy ? t('common.loading') : t('mise.requestQuote') }}</button>
+              <button type="submit" class="mise-primary" :disabled="busy || !consent">{{ busy ? t('common.loading') : copy('requestQuote') }}</button>
             </template>
           </form>
           <template v-if="!orderNo">
@@ -299,7 +304,7 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
               </dl>
               <strong class="mise-price">{{ formatPrice(quote.amount, quote.currency) }}</strong>
               <p>{{ secondsLeft > 45 ? t('mise.validFor', { seconds: secondsLeft }) : t('mise.expired') }}</p>
-              <button type="button" class="mise-primary" :disabled="busy || secondsLeft <= 45" @click="confirmOrder">{{ busy ? t('common.loading') : t('mise.confirmPay') }}</button>
+              <button type="button" class="mise-primary" :disabled="busy || secondsLeft <= 45" @click="confirmOrder">{{ busy ? t('common.loading') : copy('confirmPay') }}</button>
               <button v-if="secondsLeft <= 45" type="button" class="mise-secondary" @click="reset()">{{ t('mise.retry') }}</button>
               <button v-else type="button" class="mise-secondary" :disabled="busy" @click="reset()">{{ t('mise.changeAccount') }}</button>
             </div>
@@ -311,12 +316,12 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
         </div>
       </div>
       <aside v-if="product || paymentSummary?.order" class="mise-summary">
-        <h2>{{ t('mise.orderSummary') }}</h2>
+        <h2>{{ copy('orderSummary') }}</h2>
         <div class="mise-summary-product">
           <img v-if="productImage" class="mise-summary-image" :src="productImage" :alt="getLocalizedText(product?.title)" />
           <div><h3>{{ getLocalizedText(product?.title) }}</h3><p>{{ selectionLabel }}</p></div>
         </div>
-        <p class="mise-supplier"><Truck :size="18" />{{ t('mise.deliveryAfterPayment') }}</p>
+        <p class="mise-supplier"><Truck :size="18" />{{ copy('deliveryAfterPayment') }}</p>
         <div v-if="targetAccount" class="mise-target-account" aria-live="polite">
           <span>{{ t('mise.targetAccount') }}</span>
           <strong>{{ targetAccount }}</strong>
@@ -334,7 +339,7 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
             :has-discount-amount="paymentSummary.hasDiscountAmount" />
         </template>
         <template v-else>
-          <div class="mise-summary-price"><span>{{ t('mise.quantity') }}: 1</span><strong>{{ price }}</strong></div>
+          <div class="mise-summary-price"><span>{{ copy('quantity') }}: 1</span><strong>{{ price }}</strong></div>
           <p v-if="quote" class="mise-summary-countdown">{{ t('mise.validFor', { seconds: secondsLeft }) }}</p>
         </template>
       </aside>

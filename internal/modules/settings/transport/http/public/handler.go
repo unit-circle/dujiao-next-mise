@@ -9,6 +9,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
+	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/version"
@@ -221,6 +222,15 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	}
 	data["email_domain_allowlist_enabled"] = enabled
 	data["allowed_email_domains"] = allowedDomains
+
+	checkoutCopy, copyErr := h.settings.GetByKey(settingsstorefront.DirectCheckoutCopyKey)
+	if copyErr != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.config_fetch_failed", copyErr)
+		return
+	}
+	if checkoutCopy != nil {
+		data[settingsstorefront.DirectCheckoutCopyKey] = checkoutCopy
+	}
 
 	navConfigVal, _ := h.settings.GetByKey(constants.SettingKeyNavConfig)
 	if navConfigVal != nil {

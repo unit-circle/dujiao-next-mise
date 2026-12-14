@@ -2,9 +2,11 @@ package settingsapp
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dujiao-next/internal/constants"
+	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 )
 
@@ -13,6 +15,7 @@ func TestDefaultSettingRegistryCoversLegacyNormalizedKeys(t *testing.T) {
 		constants.SettingKeyAffiliateConfig,
 		constants.SettingKeyCallbackRoutesConfig,
 		constants.SettingKeyDashboardConfig,
+		"direct_checkout_copy",
 		constants.SettingKeyGoogleAuthConfig,
 		constants.SettingKeyHomeAnnouncement,
 		constants.SettingKeyNavConfig,
@@ -137,5 +140,42 @@ func TestPaymentFeeConfigDefaultsSafeAndNormalizesSwitches(t *testing.T) {
 	}
 	if got := service.GetPaymentFeeConfig(); got != (PaymentFeeConfig{CustomerFeeEnabled: true, ReuseLegacyOrderFeePayment: true}) {
 		t.Fatalf("payment fee config mismatch: %#v", got)
+	}
+}
+
+func TestCheckoutCopyPersistenceAndCacheInvalidation(t *testing.T) {
+	repo := newMockSettingRepo()
+	svc := NewService(repo)
+	want := jsonmap.JSON{
+		"zh-CN": map[string]interface{}{
+			"title":           "确认订单",
+			"deliveryTopNote": "note:v1:[\"第一行\\n\",[\"帮助\",\"https://example.org/api/auth/session?access_token=demo\"]]",
+		},
+		"en-US": map[string]interface{}{"title": "Checkout"},
+	}
+	result, err := svc.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, want)
+	if err != nil || !result.HasEffect(EffectInvalidatePublicConfigCache) {
+		t.Fatalf("save failed or public cache not invalidated: %#v, %v", result, err)
+	}
+	got, err := svc.GetByKey(settingsstorefront.DirectCheckoutCopyKey)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("copy changed on save/reload: %#v, %v", got, err)
+	}
+	for _, invalid := range []map[string]interface{}{
+		{"zh-CN": map[string]interface{}{"amount": "1"}},
+		{"fr-FR": map[string]interface{}{"title": "test"}},
+		{"zh-CN": map[string]interface{}{"title": 42}},
+		{"zh-CN": map[string]interface{}{"deliveryTopNote": strings.Repeat("字", 1001)}},
+		{"zh-CN": "invalid shape"},
+	} {
+		if _, err := svc.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, invalid); err == nil {
+			t.Fatalf("invalid copy accepted: %#v", invalid)
+		}
+		if !reflect.DeepEqual(repo.store[settingsstorefront.DirectCheckoutCopyKey], want) {
+			t.Fatal("failed save changed persisted copy")
+		}
+	}
+	if _, err := svc.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, map[string]interface{}{}); err != nil {
+		t.Fatalf("reset to defaults failed: %v", err)
 	}
 }

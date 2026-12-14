@@ -14,6 +14,11 @@ import (
 // 避免 SettingService 再通过全局 switch 了解所有配置类型。
 var defaultSettingRegistry = MustNewRegistry(
 	Definition{
+		Key:      settingsstorefront.DirectCheckoutCopyKey,
+		Validate: settingsstorefront.ValidateDirectCheckoutCopy,
+		Effects:  []Effect{EffectInvalidatePublicConfigCache},
+	},
+	Definition{
 		Key:       settingssecurity.SMSVerificationKey,
 		Normalize: settingssecurity.NormalizeSMSVerification,
 		Validate:  settingssecurity.ValidateSMSVerification,

@@ -1,0 +1,46 @@
+export const checkoutCopyFields = [
+  'title', 'intro', 'backToProduct', 'stepInfo', 'stepPayment', 'stepComplete',
+  'deliveryInfo', 'deliveryTopNote', 'orderSummary', 'deliveryAfterPayment', 'requestQuote', 'confirmPay', 'quantity',
+] as const
+
+export const checkoutCopyMessages = {
+  'zh-CN': {
+    title: '结算页文案', language: '文案语言',
+    description: '修改直接交付结算页的标题、说明和按钮文字。留空使用默认文案，顶部说明支持换行和链接。保存后刷新结算页即可查看。',
+    notePlaceholder: '选中文字或完整网址，点击「添加链接」。支持换行，留空不显示。',
+    addLink: '添加链接', editLink: '编辑链接', removeLink: '取消链接', preview: '预览', edit: '编辑',
+    label: '显示文字', url: '链接地址', cancel: '取消', apply: '确定',
+    linkHint: '请输入完整的 http:// 或 https:// 网页地址，链接将在新标签页打开。',
+    invalid: '该地址不支持跳转，请填写有效的普通网页地址。', singleLine: '请选择同一行内的文字。',
+    tooLong: '交付信息顶部说明含链接最多 1000 个字符，请缩短后再保存。',
+    placeholder: '留空使用默认文案', saved: '文案已保存，刷新结算页即可查看',
+    loadFailed: '文案加载失败，请重试后再保存', reload: '重新加载',
+    fields: { title: '页面标题', intro: '页面说明', backToProduct: '返回商品', stepInfo: '步骤一', stepPayment: '步骤二', stepComplete: '步骤三', deliveryInfo: '交付信息标题', deliveryTopNote: '交付信息顶部说明', orderSummary: '订单摘要标题', deliveryAfterPayment: '交付说明', requestQuote: '获取报价按钮', confirmPay: '确认支付按钮', quantity: '购买数量标签' },
+  },
+  'zh-TW': {
+    title: '結帳頁文案', language: '文案語言',
+    description: '修改直接交付結帳頁的標題、說明和按鈕文字。留空使用預設文案，頂部說明支援換行和連結。儲存後重新整理結帳頁即可查看。',
+    notePlaceholder: '選取文字或完整網址，點擊「新增連結」。支援換行，留空不顯示。',
+    addLink: '新增連結', editLink: '編輯連結', removeLink: '取消連結', preview: '預覽', edit: '編輯',
+    label: '顯示文字', url: '連結網址', cancel: '取消', apply: '確定',
+    linkHint: '請輸入完整的 http:// 或 https:// 網址，連結將在新分頁開啟。',
+    invalid: '此網址不支援跳轉，請輸入有效的一般網頁網址。', singleLine: '請選取同一行內的文字。',
+    tooLong: '交付資訊頂部說明含連結最多 1000 個字元，請縮短後再儲存。',
+    placeholder: '留空使用預設文案', saved: '文案已儲存，重新整理結帳頁即可查看',
+    loadFailed: '文案載入失敗，請重試後再儲存', reload: '重新載入',
+    fields: { title: '頁面標題', intro: '頁面說明', backToProduct: '返回商品', stepInfo: '步驟一', stepPayment: '步驟二', stepComplete: '步驟三', deliveryInfo: '交付資訊標題', deliveryTopNote: '交付資訊頂部說明', orderSummary: '訂單摘要標題', deliveryAfterPayment: '交付說明', requestQuote: '取得報價按鈕', confirmPay: '確認付款按鈕', quantity: '購買數量標籤' },
+  },
+  'en-US': {
+    title: 'Checkout copy', language: 'Content language',
+    description: 'Edit direct-delivery checkout headings, descriptions and button text. Blank fields use the defaults. The delivery note supports line breaks and links. Refresh checkout after saving to see your changes.',
+    notePlaceholder: 'Select text or a full URL and click Add link. Line breaks are preserved. Leave blank to hide.',
+    addLink: 'Add link', editLink: 'Edit link', removeLink: 'Unlink', preview: 'Preview', edit: 'Edit',
+    label: 'Display text', url: 'Link URL', cancel: 'Cancel', apply: 'Apply',
+    linkHint: 'Enter a full http:// or https:// address. Links open in a new tab.',
+    invalid: 'Unsupported link. Enter a valid web page address.', singleLine: 'Select text on one line.',
+    tooLong: 'Shorten the delivery note to 1000 characters including links before saving.',
+    placeholder: 'Leave blank to use the default', saved: 'Saved. Refresh checkout to see your changes.',
+    loadFailed: 'Unable to load copy. Retry before saving.', reload: 'Reload',
+    fields: { title: 'Page title', intro: 'Page description', backToProduct: 'Back to product', stepInfo: 'Step one', stepPayment: 'Step two', stepComplete: 'Step three', deliveryInfo: 'Delivery information heading', deliveryTopNote: 'Note below delivery heading', orderSummary: 'Order summary heading', deliveryAfterPayment: 'Delivery description', requestQuote: 'Get quote button', confirmPay: 'Confirm payment button', quantity: 'Quantity label' },
+  },
+}
