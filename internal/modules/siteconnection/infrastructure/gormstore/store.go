@@ -148,5 +148,5 @@ func (r *Store) ReadDirectOrder(orderNo string) (*procurement.DirectOrderBinding
 	if json.Unmarshal([]byte(row.Value), &b) != nil || b.ChildOrderNo() != orderNo || b.Quote.ConnectionID != row.ConnectionID || b.UpstreamSKUID == 0 {
 		return nil, errors.New("invalid direct order binding")
 	}
-	return &procurement.DirectOrderBinding{ConnectionID: row.ConnectionID, SKUID: b.UpstreamSKUID, QuoteID: b.Quote.ID, Currency: b.Quote.Currency, CNYRate: b.Quote.CNYRate}, nil
+	return &procurement.DirectOrderBinding{AutoRefundOnRelease: b.AutoRefundOnRelease, SKU: b.Quote.SKU, TotalMinor: b.Quote.Total, UserID: b.UserID, ProductID: b.ProductID, LocalSKUID: b.SKUID, ConnectionID: row.ConnectionID, SKUID: b.UpstreamSKUID, QuoteID: b.Quote.ID, Currency: b.Quote.Currency, CNYRate: b.Quote.CNYRate}, nil
 }

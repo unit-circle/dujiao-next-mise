@@ -84,3 +84,19 @@ func TestMiseSupplierRefundDoesNotFollowRedirectOrRetry(t *testing.T) {
 		t.Fatal("empty key issued a request")
 	}
 }
+
+func TestDirectReleaseNormalizesSupplierReason(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{{"SUPPLIER_ACCOUNT_INELIGIBLE", "ineligible"}, {"provider detail with personal information", "undelivered"}} {
+		a, refs := newMiseTest(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.Path != "/api/v1/orders/"+testOrderID {
+				t.Error("expected read-only verification")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": testOrderID, "quoteId": testQuoteID, "status": "RELEASED", "refundState": "NONE", "fulfillmentMode": "DIRECT", "skuId": "sku", "total": "1577", "quantity": 1, "currency": "USD", "reason": tc.raw})
+		})
+		id, _, _ := refs.EnsureSupplierRef(3, "order", testOrderID, testOrderID)
+		d, e := a.GetSupplierRefund(context.Background(), id)
+		if e != nil || d.ClosureReason != tc.want || d.TotalMinor != "1577" || d.QuoteID != testQuoteID || d.SKU != "sku" || d.Quantity != 1 || d.Currency != "USD" {
+			t.Fatalf("bad projection %v %v", d, e)
+		}
+	}
+}

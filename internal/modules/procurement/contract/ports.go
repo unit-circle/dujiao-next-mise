@@ -19,6 +19,13 @@ type Repository interface {
 	ListByConnectionAndTimeRange(connectionID uint, start, end time.Time) ([]procurementdomain.Order, error)
 }
 
+// Only accepted orders can claim a new closure. Pending/credited markers survive restarts.
+type DirectClosureStore interface {
+	MarkFulfilling(orderID uint, now time.Time) error
+	BeginDirectClosure(order *procurementdomain.Order, reason string, now time.Time) (string, error)
+	EndDirectClosure(order *procurementdomain.Order, review bool, now time.Time) (bool, error)
+}
+
 type SupplierRefundRepository interface {
 	// ClaimSupplierRefund atomically permits at most one outbound mutation.
 	ClaimSupplierRefund(order *procurementdomain.Order, requestKey string, now time.Time) (bool, error)
@@ -75,11 +82,14 @@ type FailureNotifier interface {
 }
 
 type DirectOrderBinding struct {
-	ConnectionID uint
-	SKUID        uint
-	QuoteID      string
-	Currency     string
-	CNYRate      string
+	AutoRefundOnRelease           bool
+	SKU, TotalMinor               string
+	UserID, ProductID, LocalSKUID uint
+	ConnectionID                  uint
+	SKUID                         uint
+	QuoteID                       string
+	Currency                      string
+	CNYRate                       string
 }
 
 // DirectOrderReader reads trusted, server-created bindings, never client forms.

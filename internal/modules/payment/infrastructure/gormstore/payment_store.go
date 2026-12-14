@@ -190,6 +190,12 @@ func (r *Store) ListAdmin(filter paymentcontract.ListFilter) ([]paymentdomain.Pa
 	if filter.OrderID != 0 {
 		query = query.Where("payments.order_id = ?", filter.OrderID)
 	}
+	if number := strings.TrimSpace(filter.OrderNo); number != "" {
+		query = query.Where("(payments.gateway_order_no=? OR payments.provider_ref=? OR payments.alipay_trade_no=? OR "+
+			"payments.order_id IN (SELECT COALESCE(o.parent_id,o.id) FROM orders o WHERE o.order_no=? AND o.deleted_at IS NULL) OR "+
+			"(payments.order_id=0 AND payments.id IN (SELECT r.payment_id FROM wallet_recharge_orders r WHERE r.recharge_no=? AND r.deleted_at IS NULL)))",
+			number, number, number, number, number)
+	}
 	if filter.ChannelID != 0 {
 		query = query.Where("payments.channel_id = ?", filter.ChannelID)
 	}
@@ -225,6 +231,8 @@ func (r *Store) ListAdmin(filter paymentcontract.ListFilter) ([]paymentdomain.Pa
 			"payments.currency",
 			"payments.status",
 			"payments.provider_ref",
+			"payments.gateway_order_no",
+			"payments.alipay_trade_no",
 			"payments.created_at",
 			"payments.updated_at",
 			"payments.paid_at",

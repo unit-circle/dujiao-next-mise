@@ -43,6 +43,58 @@ func setupStoreTest(t *testing.T) (*Store, *gorm.DB) {
 	return New(db, "test-guest-credential-secret-with-32-bytes"), db
 }
 
+func TestListAdminExactReferenceAndRecharge(t *testing.T) {
+	repo, db := setupStoreTest(t)
+	root := orderdomain.Order{OrderNo: "DJROOT", Currency: "CNY", Status: "paid", UserID: 123}
+	if err := db.Create(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	child := orderdomain.Order{OrderNo: "DJROOT-01", ParentID: &root.ID, Currency: "CNY", Status: "paid"}
+	if err := db.Create(&child).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows := []paymentdomain.Payment{
+		{OrderID: root.ID, GatewayOrderNo: "merchant1", ProviderRef: "gateway1", Status: "expired"},
+		{OrderID: root.ID, GatewayOrderNo: "merchant2", ProviderRef: "gateway2", AlipayTradeNo: "202612132200000000001", Status: "success"},
+		{OrderID: 0, GatewayOrderNo: "merchant3", ProviderRef: "gateway3", Status: "success"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	recharge := walletdomain.RechargeOrder{PaymentID: rows[2].ID, UserID: 123, RechargeNo: "RC001"}
+	if err := db.Create(&recharge).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(ref, status string, want int) {
+		t.Helper()
+		got, total, err := repo.ListAdmin(paymentcontract.ListFilter{
+			UserID: 123, OrderNo: ref, Status: status, Page: 1, PageSize: 20, Lightweight: true,
+		})
+		if err != nil || len(got) != want || total != int64(want) {
+			t.Fatalf("ref=%q status=%q total=%d rows=%d err=%v", ref, status, total, len(got), err)
+		}
+		for _, p := range got {
+			if p.ID == rows[1].ID && (p.AlipayTradeNo != rows[1].AlipayTradeNo || p.GatewayOrderNo != rows[1].GatewayOrderNo) {
+				t.Fatal("lightweight payment is missing references")
+			}
+		}
+	}
+	check(root.OrderNo, "", 2)
+	check(child.OrderNo, "", 2)
+	check(child.OrderNo, "success", 1)
+	check(" merchant2 ", "success", 1)
+	check("gateway2", "expired", 0)
+	check("gateway1", "expired", 1)
+	check("202612132200000000001", "success", 1)
+	check("RC001", "", 1)
+	check("RC00", "", 0)
+	check("%", "", 0)
+	if err := db.Model(&recharge).Update("deleted_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("RC001", "", 0)
+}
+
 func TestPaymentStoresExcludeSoftDeletedRecords(t *testing.T) {
 	repo, db := setupStoreTest(t)
 	channels := NewChannelStore(db)

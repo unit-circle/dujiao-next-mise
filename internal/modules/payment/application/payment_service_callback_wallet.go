@@ -168,6 +168,9 @@ func (s *PaymentService) applyWalletRechargePaymentUpdate(payment *paymentdomain
 			}
 		}
 		lockedPayment.Status = status
+		if status == constants.PaymentStatusSuccess && !input.manualConfirm && lockedPayment.AlipayTradeNo == "" {
+			lockedPayment.AlipayTradeNo = input.verifiedAlipayTradeNo
+		}
 		lockedPayment.CallbackAt = &now
 		lockedPayment.UpdatedAt = now
 		if input.ProviderRef != "" {

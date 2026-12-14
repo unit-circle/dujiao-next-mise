@@ -30,11 +30,13 @@ import (
 )
 
 type fakeAdminPaymentQuery struct {
-	payments []paymentdomain.Payment
-	owner    map[uint]uint // paymentID -> userID
+	lastFilter AdminPaymentListFilter
+	payments   []paymentdomain.Payment
+	owner      map[uint]uint // paymentID -> userID
 }
 
 func (f *fakeAdminPaymentQuery) ListPayments(filter AdminPaymentListFilter) ([]paymentdomain.Payment, int64, error) {
+	f.lastFilter = filter
 	out := make([]paymentdomain.Payment, 0, len(f.payments))
 	for _, payment := range f.payments {
 		if filter.UserID != 0 && f.owner[payment.ID] != filter.UserID {
@@ -371,6 +373,43 @@ func setupAdminPaymentHandlerTest(t *testing.T) (*AdminHandler, adminPaymentFixt
 		noopAdminPaymentConfirmer{},
 	)
 	return h, fixture
+}
+
+func TestAdminPaymentReferencesAndExportFilter(t *testing.T) {
+	h, fixture := setupAdminPaymentHandlerTest(t)
+	query := h.payments.(*fakeAdminPaymentQuery)
+	p := &query.payments[0]
+	p.GatewayOrderNo = "merchant101"
+	p.AlipayTradeNo = "202612132200000000001"
+	p.ProviderPayload = jsonmap.JSON{"channel_order_no": "private-payload"}
+	p.QRCode = "private-qr"
+	p.PayURL = "private-pay"
+	baseJSON, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(baseJSON), p.AlipayTradeNo) {
+		t.Fatal("payment domain JSON must not project internal Alipay reference")
+	}
+	for _, which := range []string{"list", "detail", "export"} {
+		query.lastFilter = AdminPaymentListFilter{}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/admin/payments?order_no=%20merchant101%20&user_id=1", nil)
+		switch which {
+		case "list":
+			h.GetAdminPayments(c)
+		case "detail":
+			c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(fixture.OrderPaymentID)}}
+			h.GetAdminPayment(c)
+		case "export":
+			h.ExportAdminPayments(c)
+		}
+		if which != "detail" && (query.lastFilter.OrderNo != "merchant101" || query.lastFilter.UserID != 1) {
+			t.Fatalf("filter lost during %s", which)
+		}
+		body := w.Body.String()
+		if strings.Contains(body, "private-") || which != "export" && (!strings.Contains(body, p.AlipayTradeNo) || !strings.Contains(body, p.GatewayOrderNo)) {
+			t.Fatalf("bad %s references %s", which, body)
+		}
+	}
 }
 
 func TestBuildAdminPaymentFilterInvalidOrderID(t *testing.T) {

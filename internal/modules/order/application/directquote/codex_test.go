@@ -118,7 +118,7 @@ func TestCodexSelectionIsSignedWithoutPersistingCredentials(t *testing.T) {
 	if gateway.received[misequote.CodexCreditsInput] != "750" || created.CodexCredits != 750 || created.SKU != misequote.CodexCustomSKU {
 		t.Fatalf("unexpected custom input: %+v", created)
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(created.Ticket, ".")[1])
+	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(unsealForTest(t, service, created.Ticket), ".")[1])
 	if err != nil || strings.Contains(string(payload), "synthetic-sensitive-value") {
 		t.Fatal("credential in ticket")
 	}
@@ -147,11 +147,11 @@ func TestCodexCustomQuoteAndOrderShareWholeOrderPricingSnapshot(t *testing.T) {
 	if _, err := service.Order(context.Background(), 10, created.Ticket, "127.0.0.1"); err == nil || orders.calls != 1 {
 		t.Fatal("changed credit selection reached order creation")
 	}
-	parts := strings.Split(created.Ticket, ".")
+	parts := strings.Split(unsealForTest(t, service, created.Ticket), ".")
 	payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	parts[1] = base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(payload), `"addon_cny":"15.00"`, `"addon_cny":"0.00"`, 1)))
 	before := gateway.reads
-	if _, err := service.Order(context.Background(), 10, strings.Join(parts, "."), "127.0.0.1"); err == nil || gateway.reads != before {
+	if _, err := service.Order(context.Background(), 10, resealForTest(t, service, strings.Join(parts, ".")), "127.0.0.1"); err == nil || gateway.reads != before {
 		t.Fatal("tampered pricing snapshot accepted")
 	}
 }

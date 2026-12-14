@@ -1,11 +1,14 @@
 package application
 
 import (
+	"github.com/dujiao-next/internal/modules/procurement/application/directclosure"
 	"github.com/dujiao-next/internal/modules/procurement/application/supplierrefund"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 )
 
 type Options struct {
+	RefundDirect       func(uint, string) error
+	NeedsReview        func(error) bool
 	DirectOrders       procurementcontract.DirectOrderReader
 	Repository         procurementcontract.Repository
 	Orders             procurementcontract.OrderRepository
@@ -20,6 +23,7 @@ type Options struct {
 }
 
 type Service struct {
+	closures directclosure.Service
 	*supplierrefund.SupplierRefundService
 	directOrders       procurementcontract.DirectOrderReader
 	procRepo           procurementcontract.Repository
@@ -37,7 +41,7 @@ type Service struct {
 var _ procurementcontract.UseCase = (*Service)(nil)
 
 func NewService(options Options) *Service {
-	return &Service{
+	s := &Service{
 		SupplierRefundService: supplierrefund.New(options.Repository, options.Orders, options.Connections),
 		directOrders:          options.DirectOrders,
 		procRepo:              options.Repository, orderRepo: options.Orders,
@@ -46,4 +50,10 @@ func NewService(options Options) *Service {
 		orderLifecycle: options.OrderLifecycle, downstreamCallback: options.DownstreamCallback,
 		botNotifier: options.BotNotifier, notifications: options.Notifications,
 	}
+	s.closures = directclosure.Service{
+		DirectOrders: options.DirectOrders, Repository: options.Repository, Connections: options.Connections,
+		OrderLifecycle: options.OrderLifecycle, DownstreamCallback: options.DownstreamCallback,
+		RefundDirect: options.RefundDirect, NeedsReview: options.NeedsReview, NotifyFailure: s.notifyProcurementFailure,
+	}
+	return s
 }

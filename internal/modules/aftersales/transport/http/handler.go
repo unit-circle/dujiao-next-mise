@@ -37,7 +37,7 @@ func (h *Handler) Options(c *gin.Context) {
 		return
 	}
 	v, e := h.s.Options(c.Request.Context(), c.Param("order_no"), uid)
-	reply(c, v, e)
+	reply(c, customerOptions(v), e)
 }
 func (h *Handler) Create(c *gin.Context) {
 	uid, ok := ginutil.GetUserID(c)
@@ -50,7 +50,7 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 	v, e := h.s.Create(c.Request.Context(), c.Param("order_no"), uid, in)
-	reply(c, v, e)
+	reply(c, customerRequest(v), e)
 }
 func id(c *gin.Context) uint {
 	n, e := strconv.ParseUint(c.Param("id"), 10, 32)

@@ -140,6 +140,13 @@ func (s *Service) ResolveOrderStatusEmailRefundDetails(order *orderdomain.Order,
 		Amount: order.RefundedAmount,
 		Reason: "",
 	}
+	// Procurement sends only the child ID and status. Use the same safe
+	// reason as the receipt, strictly after a full direct closure credit.
+	if refundRecordID == 0 && order.ParentID != nil && order.DirectClosureStatus == "credited" &&
+		order.Status == constants.OrderStatusRefunded && order.RefundedAmount.Decimal.IsPositive() &&
+		order.RefundedAmount.Decimal.Equal(order.TotalAmount.Decimal) {
+		fallback.Reason = directRefundRemark(order.DirectClosureReason)
+	}
 	if s == nil || refundRecordID == 0 {
 		return fallback, nil
 	}

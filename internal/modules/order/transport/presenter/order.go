@@ -1,6 +1,7 @@
 package presenter
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -9,28 +10,31 @@ import (
 
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
+	"github.com/dujiao-next/internal/shared/misequote"
 	"github.com/dujiao-next/internal/shared/money"
 )
 
 // OrderSummary 订单列表响应（精简字段）
 type OrderSummary struct {
-	AccountTeamID           uint            `json:"account_team_id,omitempty"`
-	OrderNo                 string          `json:"order_no"`
-	Status                  string          `json:"status"`
-	Currency                string          `json:"currency"`
-	DiscountAmount          money.Amount    `json:"discount_amount"`
-	MemberDiscountAmount    money.Amount    `json:"member_discount_amount"`
-	PromotionDiscountAmount money.Amount    `json:"promotion_discount_amount"`
-	WholesaleDiscountAmount money.Amount    `json:"wholesale_discount_amount"`
-	TotalAmount             money.Amount    `json:"total_amount"`
-	CreatedAt               time.Time       `json:"created_at"`
-	Items                   []OrderItemResp `json:"items,omitempty"`
-	Children                []OrderSummary  `json:"children,omitempty"`
+	DirectClosure           *misequote.Closure `json:"direct_closure,omitempty"`
+	AccountTeamID           uint               `json:"account_team_id,omitempty"`
+	OrderNo                 string             `json:"order_no"`
+	Status                  string             `json:"status"`
+	Currency                string             `json:"currency"`
+	DiscountAmount          money.Amount       `json:"discount_amount"`
+	MemberDiscountAmount    money.Amount       `json:"member_discount_amount"`
+	PromotionDiscountAmount money.Amount       `json:"promotion_discount_amount"`
+	WholesaleDiscountAmount money.Amount       `json:"wholesale_discount_amount"`
+	TotalAmount             money.Amount       `json:"total_amount"`
+	CreatedAt               time.Time          `json:"created_at"`
+	Items                   []OrderItemResp    `json:"items,omitempty"`
+	Children                []OrderSummary     `json:"children,omitempty"`
 }
 
 // NewOrderSummary 从 orderdomain.Order 构造 OrderSummary
 func NewOrderSummary(o *orderdomain.Order) OrderSummary {
 	s := OrderSummary{
+		DirectClosure:           o.DirectClosure(),
 		AccountTeamID:           o.AccountTeamID,
 		OrderNo:                 o.OrderNo,
 		Status:                  o.Status,
@@ -65,30 +69,31 @@ func NewOrderSummaryList(orders []orderdomain.Order) []OrderSummary {
 
 // OrderDetail 订单详情响应（完整字段）
 type OrderDetail struct {
-	AccountTeamID            uint              `json:"account_team_id,omitempty"`
-	OrderNo                  string            `json:"order_no"`
-	GuestEmail               string            `json:"guest_email,omitempty"`
-	GuestLocale              string            `json:"guest_locale,omitempty"`
-	Status                   string            `json:"status"`
-	Currency                 string            `json:"currency"`
-	OriginalAmount           money.Amount      `json:"original_amount"`
-	DiscountAmount           money.Amount      `json:"discount_amount"`
-	MemberDiscountAmount     money.Amount      `json:"member_discount_amount"`
-	PromotionDiscountAmount  money.Amount      `json:"promotion_discount_amount"`
-	WholesaleDiscountAmount  money.Amount      `json:"wholesale_discount_amount"`
-	TotalAmount              money.Amount      `json:"total_amount"`
-	WalletPaidAmount         money.Amount      `json:"wallet_paid_amount"`
-	OnlinePaidAmount         money.Amount      `json:"online_paid_amount"`
-	RefundedAmount           money.Amount      `json:"refunded_amount"`
-	ExpiresAt                *time.Time        `json:"expires_at"`
-	PaidAt                   *time.Time        `json:"paid_at"`
-	CanceledAt               *time.Time        `json:"canceled_at"`
-	CreatedAt                time.Time         `json:"created_at"`
-	AllowedPaymentChannelIDs []uint            `json:"allowed_payment_channel_ids,omitempty"`
-	RefundRecords            []OrderRefundResp `json:"refund_records,omitempty"`
-	Items                    []OrderItemResp   `json:"items,omitempty"`
-	Fulfillment              *FulfillmentResp  `json:"fulfillment,omitempty"`
-	Children                 []OrderDetail     `json:"children,omitempty"`
+	DirectClosure            *misequote.Closure `json:"direct_closure,omitempty"`
+	AccountTeamID            uint               `json:"account_team_id,omitempty"`
+	OrderNo                  string             `json:"order_no"`
+	GuestEmail               string             `json:"guest_email,omitempty"`
+	GuestLocale              string             `json:"guest_locale,omitempty"`
+	Status                   string             `json:"status"`
+	Currency                 string             `json:"currency"`
+	OriginalAmount           money.Amount       `json:"original_amount"`
+	DiscountAmount           money.Amount       `json:"discount_amount"`
+	MemberDiscountAmount     money.Amount       `json:"member_discount_amount"`
+	PromotionDiscountAmount  money.Amount       `json:"promotion_discount_amount"`
+	WholesaleDiscountAmount  money.Amount       `json:"wholesale_discount_amount"`
+	TotalAmount              money.Amount       `json:"total_amount"`
+	WalletPaidAmount         money.Amount       `json:"wallet_paid_amount"`
+	OnlinePaidAmount         money.Amount       `json:"online_paid_amount"`
+	RefundedAmount           money.Amount       `json:"refunded_amount"`
+	ExpiresAt                *time.Time         `json:"expires_at"`
+	PaidAt                   *time.Time         `json:"paid_at"`
+	CanceledAt               *time.Time         `json:"canceled_at"`
+	CreatedAt                time.Time          `json:"created_at"`
+	AllowedPaymentChannelIDs []uint             `json:"allowed_payment_channel_ids,omitempty"`
+	RefundRecords            []OrderRefundResp  `json:"refund_records,omitempty"`
+	Items                    []OrderItemResp    `json:"items,omitempty"`
+	Fulfillment              *FulfillmentResp   `json:"fulfillment,omitempty"`
+	Children                 []OrderDetail      `json:"children,omitempty"`
 }
 
 // OrderRefundResp 用户侧订单退款记录响应
@@ -104,6 +109,7 @@ type OrderRefundResp struct {
 // 内部自动处理 upstream 类型伪装和成本价清除。
 func NewOrderDetail(o *orderdomain.Order) OrderDetail {
 	d := OrderDetail{
+		DirectClosure:           o.DirectClosure(),
 		AccountTeamID:           o.AccountTeamID,
 		OrderNo:                 o.OrderNo,
 		GuestEmail:              o.GuestEmail,
@@ -133,7 +139,7 @@ func NewOrderDetail(o *orderdomain.Order) OrderDetail {
 		d.Items = append(d.Items, resp)
 	}
 	if o.Fulfillment != nil {
-		fr := newFulfillmentResp(o.Fulfillment)
+		fr := newFulfillmentResp(o)
 		d.Fulfillment = &fr
 	}
 	for i := range o.Children {
@@ -185,6 +191,20 @@ func newOrderItemResp(item *orderdomain.OrderItem) OrderItemResp {
 	ft := item.FulfillmentType
 	if ft == "upstream" {
 		ft = "manual"
+		// Keep the original snapshots intact for admin reconciliation.
+		copy := *item
+		copy.TitleJSON = publicFields(item.TitleJSON)
+		copy.SKUSnapshotJSON = publicFields(item.SKUSnapshotJSON)
+		copy.ManualFormSchemaSnapshotJSON = publicFields(item.ManualFormSchemaSnapshotJSON)
+		copy.ManualFormSubmissionJSON = publicFields(item.ManualFormSubmissionJSON)
+		copy.InstructionsJSON = publicFields(item.InstructionsJSON)
+		copy.Tags = nil
+		for _, tag := range item.Tags {
+			if !misequote.HasPrivateMetadata(tag) {
+				copy.Tags = append(copy.Tags, tag)
+			}
+		}
+		item = &copy
 	}
 	return OrderItemResp{
 		Title:                    item.TitleJSON,
@@ -217,7 +237,63 @@ type FulfillmentResp struct {
 	DeliveredAt      *time.Time   `json:"delivered_at,omitempty"`
 }
 
-func newFulfillmentResp(f *fulfillmentdomain.Fulfillment) FulfillmentResp {
+func publicFields(src jsonmap.JSON) jsonmap.JSON {
+	if src == nil {
+		return nil
+	}
+	out := make(jsonmap.JSON, len(src))
+	for key, value := range src {
+		encoded, err := json.Marshal(value)
+		if err == nil && !misequote.HasPrivateMetadata(key) && !misequote.HasPrivateMetadata(string(encoded)) {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+func externalFulfillment(o *orderdomain.Order) bool {
+	if o.Fulfillment != nil && o.Fulfillment.Type == "upstream" {
+		return true
+	}
+	for _, item := range o.Items {
+		if item.FulfillmentType == "upstream" {
+			return true
+		}
+	}
+	return false
+}
+
+// PublicFulfillmentPayload is shared by the preview and the full download.
+func PublicFulfillmentPayload(o *orderdomain.Order) string {
+	if o.Fulfillment == nil {
+		return ""
+	}
+	text := o.Fulfillment.Payload
+	if !externalFulfillment(o) || !misequote.HasPrivateMetadata(text) {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !misequote.HasPrivateMetadata(line) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+func newFulfillmentResp(o *orderdomain.Order) FulfillmentResp {
+	f := o.Fulfillment
+	payload := PublicFulfillmentPayload(o)
+	data := f.LogisticsJSON
+	lines := f.PayloadLineCount
+	if externalFulfillment(o) {
+		data = publicFields(data)
+		if payload != f.Payload {
+			lines = 0
+		}
+	}
+
 	typ := f.Type
 	if typ == "upstream" {
 		typ = "manual"
@@ -225,9 +301,9 @@ func newFulfillmentResp(f *fulfillmentdomain.Fulfillment) FulfillmentResp {
 	return FulfillmentResp{
 		Type:             typ,
 		Status:           f.Status,
-		Payload:          f.Payload,
-		PayloadLineCount: f.PayloadLineCount,
-		DeliveryData:     f.LogisticsJSON,
+		Payload:          payload,
+		PayloadLineCount: lines,
+		DeliveryData:     data,
 		DeliveredAt:      f.DeliveredAt,
 	}
 	// 注意：OrderID、DeliveredBy、CreatedAt、UpdatedAt 不在 DTO 中

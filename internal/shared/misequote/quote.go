@@ -11,13 +11,16 @@ import (
 
 // Binding contains only server-verified, non-secret purchase data.
 type Binding struct {
-	AccountTeamID uint   `json:"account_team_id,omitempty"`
-	Quote         Quote  `json:"quote"`
-	UserID        uint   `json:"user_id"`
-	ProductID     uint   `json:"product_id"`
-	SKUID         uint   `json:"sku_id"`
-	UpstreamSKUID uint   `json:"upstream_sku_id"`
-	Retail        string `json:"retail"`
+	// Opt in only on the first insert of a new server-side quote binding.
+	// Existing bindings, including new callbacks for old orders, remain manual.
+	AutoRefundOnRelease bool   `json:"auto_refund_on_release,omitempty"`
+	AccountTeamID       uint   `json:"account_team_id,omitempty"`
+	Quote               Quote  `json:"quote"`
+	UserID              uint   `json:"user_id"`
+	ProductID           uint   `json:"product_id"`
+	SKUID               uint   `json:"sku_id"`
+	UpstreamSKUID       uint   `json:"upstream_sku_id"`
+	Retail              string `json:"retail"`
 }
 
 func (b Binding) OrderNo() string {

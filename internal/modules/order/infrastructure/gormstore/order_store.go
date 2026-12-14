@@ -454,8 +454,21 @@ func (r *Store) ListAdmin(filter ordercontract.ListFilter) ([]orderdomain.Order,
 	if filter.Status != "" {
 		query = query.Where("status = ?", filter.Status)
 	}
-	if filter.OrderNo != "" {
-		query = query.Where("order_no = ?", filter.OrderNo)
+	if number := strings.TrimSpace(filter.OrderNo); number != "" {
+		// 使用半连接，子单、多次支付或多条采购记录命中时仍只返回一行主单。
+		parts := []string{"orders.id IN (SELECT COALESCE(o.parent_id,o.id) FROM orders o WHERE o.deleted_at IS NULL AND o.order_no = ?)"}
+		args := []any{number}
+		if filter.IncludePaymentRefs {
+			parts = append(parts, "orders.id IN (SELECT COALESCE(o.parent_id,o.id) FROM payments p JOIN orders o ON o.id=p.order_id "+
+				"WHERE p.deleted_at IS NULL AND o.deleted_at IS NULL AND (p.gateway_order_no=? OR p.provider_ref=? OR p.alipay_trade_no=?))")
+			args = append(args, number, number, number)
+		}
+		if filter.IncludeUpstreamRefs {
+			parts = append(parts, "orders.id IN (SELECT COALESCE(o.parent_id,o.id) FROM procurement_orders p JOIN orders o ON o.id=p.local_order_id "+
+				"WHERE p.deleted_at IS NULL AND o.deleted_at IS NULL AND p.upstream_order_no=?)")
+			args = append(args, number)
+		}
+		query = query.Where("("+strings.Join(parts, " OR ")+")", args...)
 	}
 	if filter.GuestEmail != "" {
 		query = query.Where("guest_email = ?", filter.GuestEmail)

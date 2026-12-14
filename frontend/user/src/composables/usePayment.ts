@@ -7,7 +7,7 @@ import { accountTeamAPI } from '../api/accountTeam'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useAppStore } from '../stores/app'
 import { useTelegramMiniAppStore } from '../stores/telegramMiniApp'
-import { orderStatusLabel } from '../utils/status'
+import { orderDisplayStatus, orderStatusLabel } from '../utils/status'
 import { fulfillmentTypeLabel } from '../utils/fulfillment'
 import { debounceAsync } from '../utils/debounce'
 import { copyText } from '../utils/clipboard'
@@ -1203,7 +1203,7 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
     return date.toLocaleString()
   }
 
-  const statusLabel = (status: string) => orderStatusLabel(t, status)
+  const statusLabel = (status: string) => orderStatusLabel(t, order.value?.direct_closure ? orderDisplayStatus(order.value) : status)
 
   const formatMoney = (amount?: string, currency?: string) => {
     if (amount === null || amount === undefined || amount === '') return '-'

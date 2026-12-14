@@ -3,7 +3,7 @@ import { computed, ref, type Ref } from 'vue'
 import DOMPurify from 'dompurify'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '../stores/app'
-import { orderStatusVariant, orderStatusLabel } from '../utils/status'
+import { orderDisplayStatus, orderStatusVariant, orderStatusLabel } from '../utils/status'
 import { fulfillmentStatusLabel, fulfillmentTypeLabel } from '../utils/fulfillment'
 import { amountToCents, centsToAmount } from '../utils/money'
 import { buildSkuDisplayTextFromSnapshot } from '../utils/sku'
@@ -32,6 +32,7 @@ export function useOrderDisplayHelpers(order: Ref<any>) {
   })
 
   const showRefundRecordsCard = computed(() => {
+    if (order.value?.direct_closure && !order.value.refund_records?.length) return false
     const status = String(order.value?.status || '').trim()
     return status === 'refunded' || status === 'partially_refunded'
   })
@@ -65,6 +66,7 @@ export function useOrderDisplayHelpers(order: Ref<any>) {
   const fulfillmentStatusLabelText = (status: string) => fulfillmentStatusLabel(t, status, 'orderDetail')
 
   const resolvedChildStatus = (child: any) => {
+    if (child?.direct_closure) return orderDisplayStatus(child)
     const status = String(child?.status || '').trim()
     const refundedCents = amountToCents(child?.refunded_amount)
     if (refundedCents !== null && refundedCents > 0) {

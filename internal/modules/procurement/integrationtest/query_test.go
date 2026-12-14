@@ -132,6 +132,60 @@ func TestSupplierRefundStoreCannotDowngradeSettlementOrWriteOtherUUID(t *testing
 	}
 }
 
+func TestProcurementListMatchesParentAndLeafWithoutSharingRefunds(t *testing.T) {
+	db := setupProcurementTestDB(t)
+	svc := newTestProcurementService(db, newTestSiteConnectionService(db, "test-key", t.TempDir()))
+	parent := createProcTestOrder(t, db, "PARENT-001", constants.OrderStatusPartiallyRefunded, constants.FulfillmentTypeUpstream)
+	refund := money.FromDecimal(decimal.NewFromInt(10))
+	if err := db.Model(parent).Update("refunded_amount", refund).Error; err != nil {
+		t.Fatal(err)
+	}
+	upstream := []string{"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"}
+	for i, no := range []string{"LEAF-A", "LEAF-B", "PARENT-001-UNRELATED"} {
+		child := createProcTestOrder(t, db, no, constants.OrderStatusPaid, constants.FulfillmentTypeUpstream)
+		proc := createTestProcurementOrder(t, db, 1, child.ID, no, constants.ProcurementStatusAccepted)
+		if i == 2 {
+			continue
+		}
+		if err := db.Model(child).Update("parent_id", parent.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := db.Model(child).Update("refunded_amount", refund).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Model(proc).Update("upstream_order_no", upstream[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		local, supplier string
+		want            int
+	}{
+		{parent.OrderNo, "", 2}, {"LEAF-A", "", 1}, {"", upstream[1], 1},
+		{parent.OrderNo, upstream[0], 1}, {"LEAF-B", upstream[0], 0}, {"", "00000000", 0},
+	} {
+		filter := ListFilter{LocalOrderNo: tc.local, UpstreamOrderNo: tc.supplier, Page: 1, PageSize: 20}
+		rows, total, err := svc.List(filter)
+		if err != nil || total != int64(tc.want) || len(rows) != tc.want {
+			t.Fatalf("filter=%+v total=%d rows=%d err=%v", filter, total, len(rows), err)
+		}
+		stats, err := svc.StatsByStatus(filter)
+		if err != nil || stats[constants.ProcurementStatusAccepted] != int64(tc.want) {
+			t.Fatalf("filter=%+v stats=%v err=%v", filter, stats, err)
+		}
+		for _, row := range rows {
+			if row.ParentOrderNo != parent.OrderNo || row.LocalOrder == nil {
+				t.Fatalf("missing association for %s", row.LocalOrderNo)
+			}
+			if row.LocalOrder.RefundedAmount.Decimal.IsPositive() != (row.LocalOrderNo == "LEAF-A") {
+				t.Fatalf("incorrect refund attribution for %s", row.LocalOrderNo)
+			}
+		}
+	}
+}
+
 func TestProcurementStoreExcludesSoftDeletedRows(t *testing.T) {
 	db := setupProcurementTestDB(t)
 	order := createProcTestOrder(t, db, "PROC-SOFT-DELETED", constants.OrderStatusPaid, constants.FulfillmentTypeUpstream)

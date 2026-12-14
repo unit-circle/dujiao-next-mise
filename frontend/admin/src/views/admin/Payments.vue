@@ -6,6 +6,8 @@ import { useI18n } from 'vue-i18n'
 import { Copy } from 'lucide-vue-next'
 import { adminAPI } from '@/api/admin'
 import type { AdminPayment } from '@/api/types'
+import PaymentReferences from './components/PaymentReferences.vue'
+import OrderReference from './components/OrderReference.vue'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,6 +36,7 @@ const pagination = ref({
 const filters = reactive({
   userId: '',
   orderId: '',
+  orderNo: '',
   channelId: '',
   channelType: '__all__',
   providerType: '__all__',
@@ -107,7 +110,9 @@ const handleProviderTypeChange = () => {
   handleSearch()
 }
 
+let searchRequest = 0
 const fetchPayments = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++searchRequest
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getPayments({
@@ -116,18 +121,21 @@ const fetchPayments = async (page = 1, options: ListFetchOptions = {}) => {
       status: normalizeFilterValue(filters.status) || undefined,
       user_id: filters.userId || undefined,
       order_id: filters.orderId || undefined,
+      order_no: filters.orderNo.trim() || undefined,
       channel_id: filters.channelId || undefined,
       provider_type: normalizeFilterValue(filters.providerType) || undefined,
       channel_type: normalizeFilterValue(filters.channelType) || undefined,
       created_from: toRFC3339(filters.createdFrom),
       created_to: toRFC3339(filters.createdTo),
     })
+    if (request !== searchRequest) return
     payments.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
   } catch (error) {
+    if (request !== searchRequest) return
     if (!options.preserveRows) payments.value = []
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === searchRequest) loading.value = false
   }
 }
 
@@ -164,6 +172,7 @@ const handleExport = async () => {
     const response = await adminAPI.exportPayments({
       user_id: filters.userId || undefined,
       order_id: filters.orderId || undefined,
+      order_no: filters.orderNo.trim() || undefined,
       channel_id: filters.channelId || undefined,
       provider_type: normalizeFilterValue(filters.providerType) || undefined,
       channel_type: normalizeFilterValue(filters.channelType) || undefined,
@@ -188,18 +197,20 @@ const handleExport = async () => {
   }
 }
 
+let detailRequest = 0
 const openDetail = async (payment: { id: number }) => {
+  const request = ++detailRequest
   showDetail.value = true
   detailLoading.value = true
   detailError.value = ''
   detailPayment.value = null
   try {
     const response = await adminAPI.getPayment(payment.id)
-    detailPayment.value = response.data.data
+    if (request === detailRequest) detailPayment.value = response.data.data
   } catch (err: any) {
-    detailError.value = err?.message || t('admin.payments.detailFetchFailed')
+    if (request === detailRequest) detailError.value = err?.message || t('admin.payments.detailFetchFailed')
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
@@ -209,6 +220,8 @@ const openDetailById = async (paymentId: number) => {
 }
 
 const closeDetail = () => {
+  detailRequest++
+  detailLoading.value = false
   showDetail.value = false
   detailPayment.value = null
   detailError.value = ''
@@ -364,6 +377,9 @@ watch(
 
     <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
       <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div class="w-full md:w-[25rem]">
+          <Input v-model="filters.orderNo" :placeholder="t('admin.payments.filterReference')" :title="t('admin.payments.filterReference')" :aria-label="t('admin.payments.filterReference')" @update:modelValue="debouncedSearch" />
+        </div>
         <div class="w-full md:w-32">
           <Input v-model="filters.userId" :placeholder="t('admin.payments.filterUserId')" @update:modelValue="debouncedSearch" />
         </div>
@@ -476,10 +492,8 @@ watch(
               <a v-if="payment.order_id" :href="orderLink(payment.order_id)" target="_blank" rel="noopener" class="text-primary underline-offset-4 hover:underline">
                 #{{ payment.order_id }}
               </a>
-              <div v-else-if="payment.recharge_no" class="break-all text-foreground font-mono">
-                {{ payment.recharge_no }}
-              </div>
-              <span v-else>-</span>
+              <span v-else-if="!payment.recharge_no">-</span>
+              <OrderReference v-if="payment.order_no || payment.recharge_no" class="text-xs" :number="payment.order_no || payment.recharge_no" />
               <div v-if="payment.recharge_no" class="text-xs text-muted-foreground mt-1">
                 {{ t('admin.payments.rechargeUser') }}:
                 <a
@@ -680,10 +694,9 @@ watch(
               </Card>
             </div>
 
-            <Card class="rounded-lg border-border bg-background shadow-none">
+            <Card v-if="detailPayment.provider_type !== 'wallet'" class="rounded-lg border-border bg-background shadow-none">
               <CardContent class="p-4">
-                <div class="text-xs text-muted-foreground mb-3">{{ t('admin.payments.detailProviderRef') }}</div>
-                <div class="text-foreground break-all text-sm">{{ detailPayment.provider_ref || '-' }}</div>
+                <PaymentReferences :payment="detailPayment" />
               </CardContent>
             </Card>
 
@@ -701,7 +714,7 @@ watch(
               </CardContent>
             </Card>
 
-            <Card class="rounded-lg border-border bg-background shadow-none">
+            <Card v-if="detailPayment.provider_payload" class="rounded-lg border-border bg-background shadow-none">
               <CardContent class="p-4">
                 <div class="text-xs text-muted-foreground mb-3">{{ t('admin.payments.detailPayload') }}</div>
                 <div class="text-xs text-muted-foreground whitespace-pre-wrap font-mono bg-muted/40 p-4 rounded-lg border border-border overflow-auto max-h-64 break-all word-break-break-all">

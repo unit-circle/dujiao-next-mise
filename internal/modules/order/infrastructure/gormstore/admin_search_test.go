@@ -78,6 +78,78 @@ func TestUserRepositoryListSupportsOAuthKeyword(t *testing.T) {
 	}
 }
 
+func TestAdminReferencesRespectPermissionsAndFilters(t *testing.T) {
+	_, repo, db := setupAdminSearchRepositoryTest(t)
+	root := orderdomain.Order{OrderNo: "DJROOT", Currency: "CNY", Status: "paid"}
+	if err := db.Create(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	child := orderdomain.Order{OrderNo: "DJROOT-01", ParentID: &root.ID, Currency: "CNY", Status: "paid", DirectClosureStatus: "pending"}
+	if err := db.Create(&child).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"CREATE TABLE payments (order_id INTEGER, gateway_order_no TEXT, provider_ref TEXT, alipay_trade_no TEXT, deleted_at DATETIME)",
+		"CREATE TABLE procurement_orders (local_order_id INTEGER, upstream_order_no TEXT, deleted_at DATETIME)",
+	} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec("INSERT INTO payments VALUES (?, 'merchant1', 'retry', '', NULL), (?, 'merchant2', 'retry', '202612132200000000001', NULL), (?, 'removed', '', '', CURRENT_TIMESTAMP)", root.ID, root.ID, root.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO procurement_orders VALUES (?, 'upstream1', NULL), (?, 'old', CURRENT_TIMESTAMP)", child.ID, child.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(ref string, pay, proc bool, status string, want int) {
+		t.Helper()
+		rows, total, err := repo.ListAdmin(ordercontract.ListFilter{
+			OrderNo: ref, IncludePaymentRefs: pay, IncludeUpstreamRefs: proc, Status: status, Page: 1, PageSize: 10,
+		})
+		if err != nil || total != int64(want) || len(rows) != want || (want == 1 && (rows[0].ID != root.ID || rows[0].DirectClosure() == nil)) {
+			t.Fatalf("ref=%q pay=%t proc=%t status=%q total=%d rows=%d err=%v", ref, pay, proc, status, total, len(rows), err)
+		}
+	}
+	for _, ref := range []string{"merchant1", "merchant2", "retry", "202612132200000000001"} {
+		check(ref, true, false, "paid", 1)
+		check(ref, false, true, "paid", 0)
+		check(ref, true, true, "refunded", 0)
+	}
+	check("upstream1", false, true, "paid", 1)
+	check("upstream1", true, false, "paid", 0)
+	for _, ref := range []string{"removed", "old", "upstream", "%", "_", "20261213"} {
+		check(ref, true, true, "", 0)
+	}
+}
+
+func TestOrderRepositoryListAdminResolvesExactChildOrderNo(t *testing.T) {
+	_, repo, db := setupAdminSearchRepositoryTest(t)
+	parent := orderdomain.Order{OrderNo: "DJ-LOCAL", Currency: "CNY", Status: "paid"}
+	if err := db.Create(&parent).Error; err != nil {
+		t.Fatal(err)
+	}
+	child := orderdomain.Order{OrderNo: "DJ-LEAF-01", ParentID: &parent.ID, Currency: "CNY", Status: "paid"}
+	if err := db.Create(&child).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(number, status string, want int) {
+		t.Helper()
+		rows, total, err := repo.ListAdmin(ordercontract.ListFilter{OrderNo: number, Status: status, Page: 1, PageSize: 20})
+		if err != nil || total != int64(want) || len(rows) != want || (want == 1 && rows[0].ID != parent.ID) {
+			t.Fatalf("number=%q status=%q rows=%d total=%d err=%v", number, status, len(rows), total, err)
+		}
+	}
+	check(parent.OrderNo, "", 1)
+	check(" "+child.OrderNo+" ", "paid", 1)
+	check(child.OrderNo, "refunded", 0)
+	check("DJ-LEAF", "", 0)
+	if err := db.Model(&child).Update("deleted_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(child.OrderNo, "", 0)
+}
+
 func TestOrderRepositoryListAdminSupportsUserKeyword(t *testing.T) {
 	_, orderRepo, db := setupAdminSearchRepositoryTest(t)
 

@@ -148,12 +148,20 @@ func (s *Service) SubmitToUpstream(procurementOrderID uint) error {
 		"upstream_order_no", resp.OrderNo,
 	)
 
-	// 更新本地订单状态为 fulfilling。
-	// shortcut: 本地订单写入不做比较后再写，回调恰好落在上一步与这一步之间时仍可能回退为 fulfilling；
-	// 窗口仅两条语句，需要时给订单仓储加带前置状态的更新。
-	_ = s.orderRepo.UpdateStatus(localOrder.ID, constants.OrderStatusFulfilling, map[string]interface{}{
-		"updated_at": now,
-	})
+	// An earlier callback may already have closed, refunded or delivered this order.
+	if repo, ok := s.procRepo.(procurementcontract.DirectClosureStore); ok {
+		if err := repo.MarkFulfilling(localOrder.ID, now); err != nil {
+			logger.Warnw("procurement_mark_fulfilling_failed", "procurement_order_id", procOrder.ID, "error", err)
+		}
+	} else {
+		_ = s.orderRepo.UpdateStatus(localOrder.ID, constants.OrderStatusFulfilling, map[string]interface{}{"updated_at": now})
+	}
+	if direct != nil && resp.Status == "canceled" {
+		if err := s.HandleUpstreamCallback(procOrder.ID, resp.Status, nil); err == nil {
+			return nil
+		}
+		// Accepted remains recoverable by polling if the independent GET failed.
+	}
 
 	// 入队轮询任务（30s 延迟，作为回调的 fallback）
 	if s.queue != nil {

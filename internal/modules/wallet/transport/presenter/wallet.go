@@ -1,6 +1,7 @@
 package presenter
 
 import (
+	"github.com/dujiao-next/internal/shared/misequote"
 	"time"
 
 	"github.com/dujiao-next/internal/shared/money"
@@ -47,7 +48,7 @@ func NewWalletTransactionResp(t *walletdomain.Transaction) WalletTransactionResp
 		Direction:    t.Direction,
 		Amount:       t.Amount,
 		BalanceAfter: t.BalanceAfter,
-		Remark:       t.Remark,
+		Remark:       misequote.PublicNote(t.Remark),
 		CreatedAt:    t.CreatedAt,
 	}
 	// 排除：UserID、Currency、BalanceBefore、Reference、UpdatedAt

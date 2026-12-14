@@ -6,6 +6,7 @@ import { debounceAsync } from '../utils/debounce'
 import { useConfirmDialog } from './useConfirmDialog'
 import { toast } from './useToast'
 import { useOrderDisplayHelpers } from './useOrderDisplayHelpers'
+import { useDirectClosureRefresh } from './useDirectClosureRefresh'
 
 /**
  * 已登录用户订单详情逻辑（classic + vault 共用）。
@@ -21,6 +22,7 @@ export function useOrderDetail() {
   const fulfillmentDownloading = ref(false)
 
   const helpers = useOrderDisplayHelpers(order)
+  useDirectClosureRefresh(order)
 
   const handleDownloadFulfillment = async (orderNo: string) => {
     if (fulfillmentDownloading.value) return

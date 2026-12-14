@@ -33,6 +33,12 @@ func (s *Service) HandleUpstreamCallback(procurementOrderID uint, upstreamStatus
 		return nil
 	}
 
+	if procOrder.Status == constants.ProcurementStatusAccepted && (upstreamStatus == "canceled" || (procOrder.LocalOrder != nil && procOrder.LocalOrder.DirectClosure != nil)) {
+		handled, err := s.closures.Reconcile(procOrder)
+		if handled || err != nil {
+			return err
+		}
+	}
 	switch upstreamStatus {
 	case "delivered", "completed", "fulfilled":
 		// 先在一个事务里复核本地订单、写交付记录并置为已交付（幂等），再推进采购单状态；

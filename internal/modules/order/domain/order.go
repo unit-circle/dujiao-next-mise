@@ -1,6 +1,9 @@
 package domain
 
 import (
+	"github.com/dujiao-next/internal/constants"
+	"github.com/dujiao-next/internal/shared/misequote"
+	"strings"
 	"time"
 
 	fulfillmentdomain "github.com/dujiao-next/internal/modules/fulfillment/domain"
@@ -9,6 +12,8 @@ import (
 
 // Order 订单表
 type Order struct {
+	DirectClosureStatus     string       `gorm:"type:varchar(16);not null;default:''" json:"-"`
+	DirectClosureReason     string       `gorm:"type:varchar(32);not null;default:''" json:"-"`
 	ID                      uint         `gorm:"primarykey" json:"id"`                                                             // 主键
 	OrderNo                 string       `gorm:"uniqueIndex;not null" json:"order_no"`                                             // 订单编号
 	ParentID                *uint        `gorm:"index;index:idx_orders_risk_pending,priority:4" json:"parent_id,omitempty"`        // 父订单ID
@@ -49,6 +54,32 @@ type Order struct {
 	// 关联
 	Fulfillment *fulfillmentdomain.Fulfillment `gorm:"foreignKey:OrderID" json:"fulfillment,omitempty"` // 交付记录
 	Children    []Order                        `gorm:"foreignKey:ParentID" json:"children,omitempty"`   // 子订单
+}
+
+// DirectClosure exposes the child receipt, never the sum of unrelated lines.
+func (o *Order) DirectClosure() *misequote.Closure {
+	if o == nil {
+		return nil
+	}
+	if len(o.Children) == 1 {
+		return o.Children[0].DirectClosure()
+	}
+	status, reason := o.DirectClosureStatus, o.DirectClosureReason
+	if status == "" && o.Status == constants.OrderStatusRefunded && o.RefundedAmount.Decimal.IsZero() &&
+		o.ParentID != nil && strings.HasPrefix(o.OrderNo, "MQ") && strings.HasSuffix(o.OrderNo, "-01") {
+		// Legacy manual status changes are informational only, never a payment instruction.
+		status = "review"
+	}
+	if status != "pending" && status != "review" && status != "credited" {
+		return nil
+	}
+	if reason != "ineligible" {
+		reason = "undelivered"
+	}
+	if status == "credited" && (o.Status != constants.OrderStatusRefunded || !o.RefundedAmount.Decimal.IsPositive() || !o.TotalAmount.Decimal.Equal(o.RefundedAmount.Decimal)) {
+		status = "review"
+	}
+	return &misequote.Closure{Reason: reason, RefundStatus: status, Amount: o.TotalAmount.String(), Currency: o.Currency}
 }
 
 // TableName 指定表名

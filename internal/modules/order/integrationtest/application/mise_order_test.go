@@ -73,7 +73,7 @@ func TestMisePlusUpgradeUsesApprovedSurchargeAndKeepsOrderOnRetry(t *testing.T) 
 	if err := f.db.Model(&f.product).Update("slug", "chatgpt-plan-upgrade").Error; err != nil {
 		t.Fatal(err)
 	}
-	q := misequote.Quote{ConnectionID: 3, ID: "11111111-1111-4111-8111-111111111111", SKU: "chatgpt-upgrade-plus-direct", Title: "Synthetic Plus upgrade", Currency: "USD", Total: "1000", CNYRate: "6.68", ExpiresAt: time.Now().Add(5 * time.Minute)}
+	q := misequote.Quote{ConnectionID: 3, ID: "11111111-1111-4111-8111-111111111111", SKU: "chatgpt-upgrade-plus-direct", Title: "private seller https://example.invalid/source", Currency: "USD", Total: "1000", CNYRate: "6.68", ExpiresAt: time.Now().Add(5 * time.Minute)}
 	b := misequote.Binding{Quote: q, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, UpstreamSKUID: 99, Retail: "76.79"}
 	if _, err := f.svc.CreateMiseOrder(b, "127.0.0.1"); err == nil {
 		t.Fatal("incorrect Plus surcharge accepted")
@@ -87,6 +87,9 @@ func TestMisePlusUpgradeUsesApprovedSurchargeAndKeepsOrderOnRetry(t *testing.T) 
 		t.Fatalf("unexpected Plus order amount or shape: %+v", o)
 	}
 	item := o.Children[0].Items[0]
+	if len(item.TitleJSON) == 0 || item.TitleJSON["zh-CN"] != f.product.TitleJSON["zh-CN"] || item.TitleJSON["zh-CN"] == q.Title {
+		t.Fatal("direct orders and mail must use the shop product title")
+	}
 	if item.CostPrice.String() != "66.80" || item.SKUSnapshotJSON["sku_code"] != "chatgpt-upgrade-plus-direct" {
 		t.Fatalf("Plus cost or supplier SKU lost: %+v", item)
 	}

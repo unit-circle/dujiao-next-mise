@@ -89,14 +89,16 @@ type SupplierRefundUseCase interface {
 
 // SupplierRefundOrder is internal trusted transport metadata, never a user DTO.
 type SupplierRefundOrder struct {
-	OrderID         uint
-	OrderNo         string
-	State           string
-	OrderStatus     string
-	FulfillmentMode string
-	External        bool
-	RefundUntil     *time.Time
-	RefundClosedAt  *time.Time
+	QuoteID, SKU, TotalMinor, Currency, ClosureReason string
+	Quantity                                          int
+	OrderID                                           uint
+	OrderNo                                           string
+	State                                             string
+	OrderStatus                                       string
+	FulfillmentMode                                   string
+	External                                          bool
+	RefundUntil                                       *time.Time
+	RefundClosedAt                                    *time.Time
 }
 
 type SupplierRefundConnection interface {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
+import { useAdminAuthStore } from '@/stores/auth'
 import type { AdminOrder, AdminOrderItem } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { Copy } from 'lucide-vue-next'
@@ -22,6 +23,7 @@ import {
 import { formatDate, formatMoney, getLocalizedText, toRFC3339 } from '@/utils/format'
 import { formatSkuDisplayLabel } from '@/utils/sku'
 import OrderDetailDialog from './components/OrderDetailDialog.vue'
+import DirectClosureNotice from './components/DirectClosureNotice.vue'
 import OrderFulfillmentModal from './components/OrderFulfillmentModal.vue'
 import { adminUrl } from '@/utils/adminBase'
 
@@ -58,6 +60,13 @@ const fulfillmentParentId = ref<number | null>(null)
 const maxRefundDays = ref(30)
 const route = useRoute()
 const { t, locale } = useI18n()
+const auth = useAdminAuthStore()
+const referenceHint = computed(() => {
+  const refs = [t('admin.orders.filterOrderNo')]
+  if (auth.hasPermission('GET:/admin/procurement-orders')) refs.push(t('admin.orders.filterUpstreamNo'))
+  if (auth.hasPermission('GET:/admin/payments')) refs.push(t('admin.orders.filterPaymentNo'))
+  return refs.join(' / ')
+})
 const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
 
 const itemSkuLabel = (item: AdminOrderItem & Record<string, unknown>) =>
@@ -90,7 +99,9 @@ const toQueryText = (value: unknown) => {
   return String(value).trim()
 }
 
+let searchRequest = 0
 const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++searchRequest
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getOrders({
@@ -99,25 +110,27 @@ const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
       status: normalizeFilterValue(filters.status) || undefined,
       user_id: filters.userId || undefined,
       user_keyword: filters.userKeyword || undefined,
-      order_no: filters.orderNo || undefined,
+      order_no: filters.orderNo.trim() || undefined,
       guest_email: filters.guestEmail || undefined,
       product_keyword: filters.productKeyword || undefined,
       created_from: toRFC3339(filters.createdFrom),
       created_to: toRFC3339(filters.createdTo),
       ...parseSortValue(normalizeFilterValue(filters.sortBy)),
     })
+    if (request !== searchRequest) return
     orders.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
     orders.value.forEach((order) => {
       statusEdits[order.id] = order.status
     })
   } catch (error) {
+    if (request !== searchRequest) return
     if (!options.preserveRows) {
       orders.value = []
       pagination.value = { page: 1, page_size: pagination.value.page_size, total: 0, total_page: 0 }
     }
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === searchRequest) loading.value = false
   }
 }
 
@@ -277,14 +290,14 @@ watch(
 
     <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
       <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div class="w-full md:w-[28rem]">
+          <Input v-model="filters.orderNo" :aria-label="referenceHint" :placeholder="referenceHint" :title="referenceHint" @update:modelValue="debouncedSearch" />
+        </div>
         <div class="w-full md:w-32">
           <Input v-model="filters.userId" :placeholder="t('admin.orders.filterUserId')" @update:modelValue="debouncedSearch" />
         </div>
         <div class="w-full md:w-56">
           <Input v-model="filters.userKeyword" :placeholder="t('admin.orders.filterUserKeyword')" @update:modelValue="debouncedSearch" />
-        </div>
-        <div class="w-full md:w-48">
-          <Input v-model="filters.orderNo" :placeholder="t('admin.orders.filterOrderNo')" @update:modelValue="debouncedSearch" />
         </div>
         <div class="w-full md:w-48">
           <Input v-model="filters.guestEmail" :placeholder="t('admin.orders.filterGuestEmail')" @update:modelValue="debouncedSearch" />
@@ -417,6 +430,7 @@ watch(
               <span class="inline-flex rounded-full border px-2 py-0.5 text-xs" :class="statusClass(order.status)">
                 {{ statusLabel(order.status) }}
               </span>
+              <DirectClosureNotice :closure="order.direct_closure" />
             </TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.created_at) }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.updated_at) }}</TableCell>

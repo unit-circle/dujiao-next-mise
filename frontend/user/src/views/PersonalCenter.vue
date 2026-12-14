@@ -210,8 +210,8 @@
                       <div class="mt-1 text-xs text-muted-foreground">{{ formatDate(order.created_at) }}</div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
-                      <Badge :variant="statusVariant(order.status)" size="sm">
-                        {{ statusLabel(order.status) }}
+                      <Badge :variant="statusVariant(orderDisplayStatus(order))" size="sm">
+                        {{ statusLabel(orderDisplayStatus(order)) }}
                       </Badge>
                       <router-link :to="`/orders/${order.order_no}`" class="theme-pill-link">{{ t('orders.viewDetails') }}<ChevronRight class="h-3.5 w-3.5" aria-hidden="true" /></router-link>
                       <Button v-if="order.status === 'pending_payment'" as-child size="sm">
@@ -251,6 +251,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, Crown, ShoppingBag, ShieldCheck, Percent, BadgePercent, RefreshCw } from 'lucide-vue-next'
 import { getImageUrl } from '../utils/image'
+import { orderDisplayStatus } from '../utils/status'
 import { pageAlertVariant, pageAlertToneClass } from '../utils/alerts'
 import StatCard from '../components/shared/StatCard.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'

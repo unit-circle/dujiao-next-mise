@@ -1,6 +1,11 @@
 package procurement_test
 
 import (
+	"context"
+	"errors"
+
+	"github.com/dujiao-next/internal/config"
+	procurementapp "github.com/dujiao-next/internal/modules/procurement/application"
 	"testing"
 	"time"
 
@@ -318,5 +323,156 @@ func TestHandleUpstreamCallback_StalePartialRefundCannotDowngradeRefunded(t *tes
 	}
 	if count != 0 {
 		t.Errorf("expected no fulfillment after full refund, got %d", count)
+	}
+}
+
+type directProbe struct {
+	legacy bool
+	procurementcontract.UpstreamConnection
+	reply procurementcontract.SupplierRefundOrder
+	err   error
+	gets  int
+}
+
+func (f *directProbe) Open(uint) (procurementcontract.UpstreamConnection, error) { return f, nil }
+func (f *directProbe) ReadDirectOrder(string) (*procurementcontract.DirectOrderBinding, error) {
+	return &procurementcontract.DirectOrderBinding{AutoRefundOnRelease: !f.legacy, ConnectionID: 4, SKUID: 9, UserID: 1, ProductID: 1, LocalSKUID: 1, QuoteID: "q1", SKU: "direct", TotalMinor: "1577", Currency: "USD"}, nil
+}
+func (f *directProbe) GetSupplierRefund(context.Context, uint) (*procurementcontract.SupplierRefundOrder, error) {
+	f.gets++
+	return &f.reply, f.err
+}
+func (f *directProbe) RequestSupplierRefund(context.Context, uint, string) (*procurementcontract.SupplierRefundOrder, error) {
+	panic("must not request a second supplier refund")
+}
+
+func TestDirectReleaseVerificationAndRecovery(t *testing.T) {
+	for _, scenario := range []string{"timeout", "wrong_uuid", "wrong_quote", "wrong_sku", "wrong_amount", "wrong_currency", "code", "waiting", "delivered", "approved", "manual", "transient", "history", "legacy_accepted", "late_delivery", "conflict"} {
+		t.Run(scenario, func(t *testing.T) {
+			db := setupProcurementTestDB(t)
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			o := createProcTestOrder(t, db, "MQtest-01", "fulfilling", "upstream")
+			if err = db.Model(o).Update("parent_id", 999).Error; err != nil {
+				t.Fatal(err)
+			}
+			p := createTestProcurementOrder(t, db, 4, o.ID, o.OrderNo, "accepted")
+			if err = db.Model(p).Updates(map[string]any{"upstream_order_id": 77, "upstream_order_no": "item", "upstream_currency": "USD", "upstream_amount": 15.77}).Error; err != nil {
+				t.Fatal(err)
+			}
+			c := &directProbe{reply: procurementcontract.SupplierRefundOrder{OrderNo: "item", OrderID: 77, QuoteID: "q1", SKU: "direct", TotalMinor: "1577", Currency: "USD", FulfillmentMode: "DIRECT", Quantity: 1, OrderStatus: "RELEASED", State: "NONE", ClosureReason: "ineligible"}}
+			switch scenario {
+			case "legacy_accepted":
+				c.legacy = true
+			case "timeout":
+				c.err = context.DeadlineExceeded
+			case "wrong_uuid":
+				c.reply.OrderNo = "other"
+			case "wrong_quote":
+				c.reply.QuoteID = "stale"
+			case "wrong_sku":
+				c.reply.SKU = "other"
+			case "wrong_amount":
+				c.reply.TotalMinor = "1555"
+			case "wrong_currency":
+				c.reply.Currency = "CNY"
+			case "code":
+				c.reply.FulfillmentMode = "REDEEM_CODE"
+			case "waiting":
+				c.reply.OrderStatus = "WAITING"
+			case "delivered":
+				c.reply.OrderStatus = "DELIVERED"
+			case "approved":
+				c.reply.OrderStatus = "REFUNDED"
+				c.reply.State = "APPROVED"
+			case "history":
+				if err = db.Model(p).Update("status", "canceled").Error; err != nil {
+					t.Fatal(err)
+				}
+				if err = db.Model(o).Update("status", "refunded").Error; err != nil {
+					t.Fatal(err)
+				}
+			case "manual":
+				if err = db.Model(o).Update("status", "refunded").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := procurementgormstore.New(db)
+			life := store.NewLifecycle(nil, nil, config.EmailConfig{})
+			attempts := 0
+			conflict := errors.New("requires review")
+			svc := procurementapp.NewService(procurementapp.Options{Repository: store, DirectOrders: c, Connections: c, OrderLifecycle: life,
+				RefundDirect: func(id uint, no string) error {
+					attempts++
+					if id != o.ID || no != o.OrderNo {
+						t.Fatal("bad binding")
+					}
+					if scenario == "conflict" {
+						return conflict
+					}
+					if attempts == 1 {
+						return errors.New("temporary storage error")
+					}
+					return db.Model(o).Updates(map[string]any{"status": "refunded", "refunded_amount": 100, "direct_closure_status": "credited"}).Error
+				}, NeedsReview: func(e error) bool { return errors.Is(e, conflict) }})
+			err = svc.HandleUpstreamCallback(p.ID, "canceled", nil)
+			fetch := func() *ProcurementOrder {
+				got, e := svc.GetByID(p.ID)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return got
+			}
+			got := fetch()
+			switch scenario {
+			case "legacy_accepted":
+				if err != nil || attempts != 0 || got.Status != "canceled" || got.DirectClosure == nil || got.DirectClosure.RefundStatus != "review" {
+					t.Fatal("legacy release must require human review and must never credit")
+				}
+				if err = svc.HandleUpstreamCallback(p.ID, "canceled", nil); err != nil || attempts != 0 {
+					t.Fatal("late release attempted historical credit")
+				}
+			case "history":
+				if err != nil || attempts != 0 || c.gets != 0 || got.Status != "canceled" || got.DirectClosure == nil || got.DirectClosure.RefundStatus != "review" {
+					t.Fatal("historical order reopened or misrepresented")
+				}
+			case "transient", "late_delivery":
+				if err == nil || attempts != 1 || got.Status != "accepted" || got.DirectClosure == nil || got.DirectClosure.RefundStatus != "pending" {
+					t.Fatalf("lost retry %v %+v", err, got)
+				}
+				if scenario == "late_delivery" {
+					if delivered, e := life.DeliverUpstreamOrder(o.ID, nil, time.Now()); e != nil || delivered {
+						t.Fatal("delivery after release")
+					}
+					if changed, e := store.UpdateStatus(p.ID, "accepted", "fulfilled", nil); e != nil || changed {
+						t.Fatal("lost release on late callback")
+					}
+				}
+				for range 2 {
+					if e := svc.HandleUpstreamCallback(p.ID, "canceled", nil); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if e := store.MarkFulfilling(o.ID, time.Now()); e != nil {
+					t.Fatal(e)
+				}
+				got = fetch()
+				if attempts != 2 || got.Status != "canceled" || got.DirectClosure == nil || got.DirectClosure.RefundStatus != "credited" || got.DirectClosure.Reason != "ineligible" || got.DirectClosure.Amount != "100.00" || got.LocalOrder.Status != "refunded" {
+					t.Fatalf("bad recovery %+v", got)
+				}
+			case "conflict":
+				if err != nil || attempts != 1 || got.Status != "canceled" || got.DirectClosure == nil || got.DirectClosure.RefundStatus != "review" {
+					t.Fatal("review was not persisted")
+				}
+			default:
+				if err == nil || attempts != 0 || got.Status != "accepted" || got.DirectClosure != nil && scenario != "manual" {
+					t.Fatalf("unverified refund %+v err=%v", got, err)
+				}
+			}
+		})
 	}
 }

@@ -9,7 +9,7 @@ export function productRefundKind(product: any): 'sms' | 'supplier' | 'unsupport
   return product?.is_mapped === true ? 'supplier' : 'unsupported'
 }
 
-const statuses = new Set(['preparing', 'releasing', 'pending', 'approved', 'upstream_pending', 'settling', 'refunded', 'rejected', 'manual_review'])
+const statuses = new Set(['preparing', 'releasing', 'pending', 'approved', 'confirming', 'settling', 'refunded', 'rejected', 'manual_review'])
 export function afterSaleStatus(status?: string): string { return statuses.has(status || '') ? status! : 'unknown' }
 
 export function canRequestRefund(value: { kind?: string; eligible?: boolean; order_no?: string; request?: { status?: string } | null } | null, orderNo: string, busy = false): boolean {

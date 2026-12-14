@@ -2,6 +2,7 @@ package orderhttp
 
 import (
 	"errors"
+	"github.com/dujiao-next/internal/shared/misequote"
 	"strings"
 
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
@@ -398,7 +399,7 @@ func enrichOrderWithRefundRecords(refunds RefundRecordDirectory, order *orderdom
 			Type:      strings.TrimSpace(record.Type),
 			Amount:    record.Amount,
 			Currency:  strings.TrimSpace(record.Currency),
-			Remark:    strings.TrimSpace(record.Remark),
+			Remark:    misequote.PublicNote(strings.TrimSpace(record.Remark)),
 			CreatedAt: record.CreatedAt,
 		})
 	}
@@ -417,13 +418,13 @@ func respondFulfillmentDownload(c *gin.Context, order *orderdomain.Order) {
 }
 
 func collectFulfillmentPayload(order *orderdomain.Order) string {
-	if order.Fulfillment != nil && order.Fulfillment.Payload != "" {
-		return order.Fulfillment.Payload
+	if payload := orderpresenter.PublicFulfillmentPayload(order); payload != "" {
+		return payload
 	}
 	var parts []string
-	for _, child := range order.Children {
-		if child.Fulfillment != nil && child.Fulfillment.Payload != "" {
-			parts = append(parts, child.Fulfillment.Payload)
+	for i := range order.Children {
+		if payload := orderpresenter.PublicFulfillmentPayload(&order.Children[i]); payload != "" {
+			parts = append(parts, payload)
 		}
 	}
 	return strings.Join(parts, "\n")

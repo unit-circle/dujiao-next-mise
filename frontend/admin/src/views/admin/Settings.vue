@@ -22,8 +22,8 @@ import SettingsSMSTab from './components/SettingsSMSTab.vue'
 import SettingsCaptchaTab from './components/SettingsCaptchaTab.vue'
 import SettingsOrderEmailTemplateTab from './components/SettingsOrderEmailTemplateTab.vue'
 import SettingsNavigationTab from './components/SettingsNavigationTab.vue'
-import SettingsHomeAnnouncementTab from './components/SettingsHomeAnnouncementTab.vue'
 import SettingsCheckoutCopyTab from './components/SettingsCheckoutCopyTab.vue'
+import SettingsHomeAnnouncementTab from './components/SettingsHomeAnnouncementTab.vue'
 import SettingsUpstreamSyncTab from './components/SettingsUpstreamSyncTab.vue'
 
 const { t } = useI18n()
@@ -33,8 +33,8 @@ const smsTabRef = ref<InstanceType<typeof SettingsSMSTab>>()
 const captchaTabRef = ref<InstanceType<typeof SettingsCaptchaTab>>()
 const orderEmailTemplateTabRef = ref<InstanceType<typeof SettingsOrderEmailTemplateTab>>()
 const navigationTabRef = ref<InstanceType<typeof SettingsNavigationTab>>()
-const homeAnnouncementTabRef = ref<InstanceType<typeof SettingsHomeAnnouncementTab>>()
 const checkoutCopyTabRef = ref<InstanceType<typeof SettingsCheckoutCopyTab>>()
+const homeAnnouncementTabRef = ref<InstanceType<typeof SettingsHomeAnnouncementTab>>()
 const upstreamSyncTabRef = ref<InstanceType<typeof SettingsUpstreamSyncTab>>()
 const siteIconPickerRef = ref<InstanceType<typeof MediaPicker> | null>(null)
 const siteLogoPickerRef = ref<InstanceType<typeof MediaPicker> | null>(null)
@@ -77,13 +77,13 @@ const languages = computed(() => [
 ])
 
 const tabs = computed(() => [
+  { label: t('checkoutCopy.title'), value: 'checkout_copy' },
   { label: t('admin.settings.tabs.basic'), value: 'basic' },
   { label: t('admin.settings.tabs.template'), value: 'template' },
   { label: t('admin.settings.tabs.navigation'), value: 'navigation' },
   { label: t('admin.settings.tabs.about'), value: 'about' },
   { label: t('admin.settings.tabs.legal'), value: 'legal' },
   { label: t('admin.settings.tabs.homeAnnouncement'), value: 'home_announcement' },
-  { label: t('checkoutCopy.title'), value: 'checkout_copy' },
   { label: t('admin.settings.tabs.smtp'), value: 'smtp' },
   { label: t('admin.accountConsole.sms.title'), value: 'sms' },
   { label: t('admin.settings.tabs.orderEmailTemplate'), value: 'order_email_template' },
@@ -861,6 +861,9 @@ onMounted(() => {
         <TabsTrigger v-for="tab in tabs" :key="tab.value" :value="tab.value">{{ tab.label }}</TabsTrigger>
       </TabsList>
 
+      <TabsContent value="checkout_copy" :forceMount="true" v-show="currentTab === 'checkout_copy'" class="mt-0">
+        <SettingsCheckoutCopyTab ref="checkoutCopyTabRef" :current-lang="currentLang" />
+      </TabsContent>
       <TabsContent value="basic" :forceMount="true" v-show="currentTab === 'basic'" class="space-y-6 mt-0">
       <div class="rounded-xl border border-border bg-card">
         <div class="border-b border-border bg-muted/40 px-6 py-4">
@@ -1432,10 +1435,6 @@ onMounted(() => {
 
       <TabsContent value="home_announcement" :forceMount="true" v-show="currentTab === 'home_announcement'" class="mt-0">
         <SettingsHomeAnnouncementTab ref="homeAnnouncementTabRef" :current-lang="currentLang" @saved="fetchSettings" />
-      </TabsContent>
-
-      <TabsContent value="checkout_copy" :forceMount="true" v-show="currentTab === 'checkout_copy'" class="mt-0">
-        <SettingsCheckoutCopyTab ref="checkoutCopyTabRef" :current-lang="currentLang" />
       </TabsContent>
 
       <TabsContent value="sms" :forceMount="true" v-show="currentTab === 'sms'" class="mt-0">

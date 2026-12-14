@@ -25,6 +25,7 @@ type miseQuote struct {
 }
 
 type miseOrder struct {
+	Reason          string     `json:"reason"`
 	ID              string     `json:"id"`
 	QuoteID         string     `json:"quoteId"`
 	SKUID           string     `json:"skuId"`

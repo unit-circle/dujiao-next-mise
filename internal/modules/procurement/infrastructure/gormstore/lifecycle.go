@@ -8,6 +8,7 @@ import (
 	"github.com/dujiao-next/internal/config"
 	"github.com/dujiao-next/internal/constants"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	"github.com/dujiao-next/internal/queue"
 	"github.com/dujiao-next/internal/shared/jsonmap"
@@ -35,13 +36,14 @@ type StatusEmailQueue interface {
 }
 
 type lifecycleOrderRecord struct {
-	ID         uint                   `gorm:"primarykey"`
-	ParentID   *uint                  `gorm:"index"`
-	UserID     uint                   `gorm:"index;not null"`
-	GuestEmail string                 `gorm:"index"`
-	Status     string                 `gorm:"index;not null"`
-	DeletedAt  gorm.DeletedAt         `gorm:"index"`
-	Children   []lifecycleOrderRecord `gorm:"foreignKey:ParentID"`
+	DirectClosureStatus string
+	ID                  uint                   `gorm:"primarykey"`
+	ParentID            *uint                  `gorm:"index"`
+	UserID              uint                   `gorm:"index;not null"`
+	GuestEmail          string                 `gorm:"index"`
+	Status              string                 `gorm:"index;not null"`
+	DeletedAt           gorm.DeletedAt         `gorm:"index"`
+	Children            []lifecycleOrderRecord `gorm:"foreignKey:ParentID"`
 }
 
 func (lifecycleOrderRecord) TableName() string { return "orders" }
@@ -99,7 +101,7 @@ func (l *Lifecycle) DeliverUpstreamOrder(orderID uint, fulfillment *procurementc
 			}
 			return err
 		}
-		if order.Status == constants.OrderStatusRefunded || order.Status == constants.OrderStatusCanceled {
+		if order.DirectClosureStatus != "" || order.Status == constants.OrderStatusRefunded || order.Status == constants.OrderStatusCanceled {
 			return nil
 		}
 		if fulfillment != nil {
@@ -154,7 +156,7 @@ func (l *Lifecycle) SyncParentStatus(parentID uint, now time.Time) (string, erro
 	if newStatus == "" || newStatus == parent.Status {
 		return parent.Status, nil
 	}
-	if err := l.db.Table(parent.TableName()).Where("id = ? AND deleted_at IS NULL", parent.ID).Updates(map[string]interface{}{
+	if err := l.db.Table(parent.TableName()).Where("id = ? AND status = ? AND deleted_at IS NULL", parent.ID, parent.Status).Updates(map[string]interface{}{
 		"status": newStatus, "updated_at": now,
 	}).Error; err != nil {
 		return "", err
@@ -249,4 +251,101 @@ func calculateParentStatus(children []lifecycleOrderRecord, currentStatus string
 		return constants.OrderStatusPendingPayment
 	}
 	return currentStatus
+}
+
+var _ procurementcontract.DirectClosureStore = (*Store)(nil)
+
+func (s *Store) MarkFulfilling(id uint, now time.Time) error {
+	return s.db.Table("orders").Where("id = ? AND deleted_at IS NULL AND status = ? AND direct_closure_status = ''", id, constants.OrderStatusPaid).
+		Updates(map[string]any{"status": constants.OrderStatusFulfilling, "updated_at": now}).Error
+}
+
+// Lock the exact pair that was independently verified. The procurement stays
+// accepted until either the wallet transaction commits or a conflict is recorded.
+func lockedDirectProc(tx *gorm.DB, p *procurementdomain.Order) (*procurementdomain.Order, error) {
+	var current procurementdomain.Order
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND connection_id = ? AND local_order_id = ? AND local_order_no = ? AND upstream_order_id = ? AND upstream_order_no = ? AND deleted_at IS NULL",
+			p.ID, p.ConnectionID, p.LocalOrderID, p.LocalOrderNo, p.UpstreamOrderID, p.UpstreamOrderNo).First(&current).Error
+	if err != nil {
+		return nil, err
+	}
+	return &current, nil
+}
+
+func (s *Store) BeginDirectClosure(p *procurementdomain.Order, reason string, now time.Time) (string, error) {
+	var state string
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedDirectProc(tx, p)
+		if err != nil {
+			return err
+		}
+		if current.Status != constants.ProcurementStatusAccepted {
+			return nil
+		}
+		var o lifecycleOrderRecord
+		if err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND order_no = ?", p.LocalOrderID, p.LocalOrderNo).First(&o).Error; err != nil {
+			return err
+		}
+		state = o.DirectClosureStatus
+		if state != "" {
+			return nil
+		}
+		if current.SupplierRefundAttemptedAt != nil || (current.SupplierRefundState != "" && current.SupplierRefundState != "NONE") ||
+			(current.SupplierRefundOrderStatus != "" && current.SupplierRefundOrderStatus != "PENDING" && current.SupplierRefundOrderStatus != "WAITING" && current.SupplierRefundOrderStatus != "RELEASED") {
+			return procurementcontract.ErrSupplierRefundUncertain
+		}
+		if o.Status != constants.OrderStatusPaid && o.Status != constants.OrderStatusFulfilling {
+			return procurementcontract.ErrStatusInvalid
+		}
+		var delivered int64
+		if err = tx.Model(&lifecycleFulfillmentRecord{}).Where("order_id = ?", o.ID).Count(&delivered).Error; err != nil {
+			return err
+		}
+		if delivered > 0 {
+			return procurementcontract.ErrStatusInvalid
+		}
+		if err = tx.Model(&procurementdomain.Order{}).Where("id = ?", p.ID).Updates(map[string]any{
+			"supplier_refund_order_status": "RELEASED", "supplier_refund_state": "NONE", "supplier_refund_checked_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		state = "pending"
+		return tx.Table("orders").Where("id = ?", o.ID).Updates(map[string]any{"direct_closure_status": state, "direct_closure_reason": reason, "updated_at": now}).Error
+	})
+	return state, err
+}
+
+// Only the winner finalizes and enqueues a notification. A crash after credit
+// leaves an accepted procurement whose next pass checks the original receipt.
+func (s *Store) EndDirectClosure(p *procurementdomain.Order, review bool, now time.Time) (bool, error) {
+	changed := false
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedDirectProc(tx, p)
+		if err != nil {
+			return err
+		}
+		if current.Status != constants.ProcurementStatusAccepted {
+			return nil
+		}
+		var o lifecycleOrderRecord
+		if err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND order_no = ?", p.LocalOrderID, p.LocalOrderNo).First(&o).Error; err != nil {
+			return err
+		}
+		if review {
+			if o.DirectClosureStatus != "pending" {
+				return nil
+			}
+			if err = tx.Table("orders").Where("id = ?", o.ID).Updates(map[string]any{"direct_closure_status": "review", "updated_at": now}).Error; err != nil {
+				return err
+			}
+		} else if o.DirectClosureStatus != "credited" || o.Status != constants.OrderStatusRefunded {
+			return procurementcontract.ErrStatusInvalid
+		}
+		update := tx.Model(&procurementdomain.Order{}).Where("id = ? AND status = ?", p.ID, constants.ProcurementStatusAccepted).
+			Updates(map[string]any{"status": constants.ProcurementStatusCanceled, "updated_at": now})
+		changed = update.RowsAffected == 1
+		return update.Error
+	})
+	return changed && err == nil, err
 }

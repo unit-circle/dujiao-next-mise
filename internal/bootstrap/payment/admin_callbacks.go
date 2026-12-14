@@ -31,6 +31,7 @@ func (a adminQueryAdapter) ListPayments(filter paymenttransport.AdminPaymentList
 		PageSize:     filter.PageSize,
 		UserID:       filter.UserID,
 		OrderID:      filter.OrderID,
+		OrderNo:      filter.OrderNo,
 		ChannelID:    filter.ChannelID,
 		ProviderType: filter.ProviderType,
 		ChannelType:  filter.ChannelType,

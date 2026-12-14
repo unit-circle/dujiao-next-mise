@@ -15,7 +15,7 @@ func TestDefaultSettingRegistryCoversLegacyNormalizedKeys(t *testing.T) {
 		constants.SettingKeyAffiliateConfig,
 		constants.SettingKeyCallbackRoutesConfig,
 		constants.SettingKeyDashboardConfig,
-		"direct_checkout_copy",
+		settingsstorefront.DirectCheckoutCopyKey,
 		constants.SettingKeyGoogleAuthConfig,
 		constants.SettingKeyHomeAnnouncement,
 		constants.SettingKeyNavConfig,
@@ -140,6 +140,70 @@ func TestPaymentFeeConfigDefaultsSafeAndNormalizesSwitches(t *testing.T) {
 	}
 	if got := service.GetPaymentFeeConfig(); got != (PaymentFeeConfig{CustomerFeeEnabled: true, ReuseLegacyOrderFeePayment: true}) {
 		t.Fatalf("payment fee config mismatch: %#v", got)
+	}
+}
+
+func TestCheckoutCopySaveProjectsPublicConfigAndPreservesOtherSettings(t *testing.T) {
+	s := NewService(newMockSettingRepo())
+	site := map[string]interface{}{"currency": "CNY"}
+	if _, err := s.UpdateWithEffects(constants.SettingKeySiteConfig, site); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.GetByKey(constants.SettingKeySiteConfig)
+	copy := jsonmap.JSON{"zh-CN": map[string]interface{}{"title": "结算", "intro": "请确认订单信息。", "deliveryTopNote": "请确认商品。\n有疑问请联系客服。"}}
+	result, err := s.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, copy)
+	if err != nil || !result.HasEffect(EffectInvalidatePublicConfigCache) {
+		t.Fatalf("save/cache invalidation: %v %#v", err, result)
+	}
+	config, err := s.GetConfig(map[string]interface{}{"currency": "USD"})
+	if err != nil || !reflect.DeepEqual(config[settingsstorefront.DirectCheckoutCopyKey], copy) || config["currency"] != "CNY" {
+		t.Fatalf("public copy/config: %v %#v", err, config)
+	}
+	after, _ := s.GetByKey(constants.SettingKeySiteConfig)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("copy update modified site settings")
+	}
+	if _, err := s.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, jsonmap.JSON{}); err != nil {
+		t.Fatal(err)
+	}
+	config, err = s.GetConfig(nil)
+	if err != nil || !reflect.DeepEqual(config[settingsstorefront.DirectCheckoutCopyKey], jsonmap.JSON{}) {
+		t.Fatal("reset did not remove overrides", err)
+	}
+}
+
+func TestCheckoutCopyRejectsInvalidUpdatesWithoutReplacingSavedCopy(t *testing.T) {
+	s := NewService(newMockSettingRepo())
+	valid := jsonmap.JSON{"zh-CN": map[string]interface{}{"title": "结算"}}
+	if _, err := s.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, valid); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []jsonmap.JSON{
+		{"unknown": map[string]interface{}{}},
+		{"zh-CN": "wrong type"},
+		{"zh-CN": map[string]interface{}{"price": "1"}},
+		{"zh-CN": map[string]interface{}{"title": true}},
+		{"zh-CN": map[string]interface{}{"title": strings.Repeat("中", 101)}},
+	} {
+		if _, err := s.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, bad); err == nil {
+			t.Errorf("accepted invalid update: %#v", bad)
+		}
+		got, _ := s.GetByKey(settingsstorefront.DirectCheckoutCopyKey)
+		if !reflect.DeepEqual(got, valid) {
+			t.Fatal("invalid update changed saved copy")
+		}
+	}
+}
+
+func TestCheckoutCopyWorksWithoutSiteConfig(t *testing.T) {
+	s := NewService(newMockSettingRepo())
+	copy := jsonmap.JSON{"en-US": map[string]interface{}{"title": "Checkout"}}
+	if _, err := s.UpdateWithEffects(settingsstorefront.DirectCheckoutCopyKey, copy); err != nil {
+		t.Fatal(err)
+	}
+	config, err := s.GetConfig(nil)
+	if err != nil || !reflect.DeepEqual(config[settingsstorefront.DirectCheckoutCopyKey], copy) {
+		t.Fatal("copy without site config unavailable", err)
 	}
 }
 

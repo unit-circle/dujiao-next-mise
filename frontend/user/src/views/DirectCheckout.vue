@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowLeft, Check, Truck } from 'lucide-vue-next'
 import { productAPI } from '../api'
 import { directQuoteAPI, type QuoteField } from '../api/directQuote'
+import { useCheckoutCopy } from '../composables/useCheckoutCopy'
 import { useLocalized } from '../composables/useProduct'
 import { buildSkuDisplayText } from '../utils/sku'
 import { useAccountTeamStore } from '../stores/accountTeam'
@@ -14,20 +15,19 @@ import { useAppStore } from '../stores/app'
 import { getImageUrl } from '../utils/image'
 import SafeDescriptionLinks from '../components/SafeDescriptionLinks.vue'
 import DeliveryNote from '../components/DeliveryNote.vue'
-import { useCheckoutCopy } from '../composables/useCheckoutCopy'
 import MisePaymentPanel from '../components/MisePaymentPanel.vue'
 import PaymentAmountBreakdown from '../components/payment/PaymentAmountBreakdown.vue'
 import { isMiseCatalogSku, isMiseProduct, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, MISE_CODEX_ANCHOR_SKU, miseCodexQuantity, miseCodexFixedSku, miseCodeSku, miseUpgradeSku, miseUpgradeTier, querySku } from '../utils/miseSelection'
 import { submittedAccountEmail } from '../utils/submittedAccount'
 
+const { copy } = useCheckoutCopy()
+const deliveryTopNote = computed(() => copy('deliveryTopNote', ''))
 const route = useRoute()
 const router = useRouter()
 const app = useAppStore()
 const team = useAccountTeamStore()
 const auth = useUserAuthStore()
 const { t } = useI18n()
-const { copy } = useCheckoutCopy()
-const deliveryTopNote = computed(() => copy('deliveryTopNote', ''))
 const { getLocalizedText, formatPrice, siteCurrency } = useLocalized()
 const product = ref<any>(null)
 const selectedSku = ref<any>(null)
@@ -348,6 +348,8 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
 </template>
 
 <style scoped>
+.mise-delivery-top-note{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:400;line-height:1.6;color:var(--ui-text-muted);margin:0 0 22px}
+.mise-delivery-top-note a{color:#1971c2;text-decoration:underline;text-underline-offset:2px}
 .mise-target-account{display:flex;flex-direction:column;gap:7px;margin-top:22px;padding:16px;border:1px solid #b2dfcf;border-radius:8px;background:color-mix(in srgb,var(--ui-bg-elevated) 93%,#087f5b 7%);overflow-wrap:anywhere}.mise-target-account>span{font-size:13px;color:var(--ui-text-muted)}.mise-target-account>strong{font-size:18px;line-height:1.5}.mise-target-account>small{font-size:12px;line-height:1.6;color:var(--ui-text-muted)}
 .mise-review{display:grid;gap:12px;border:1px solid var(--color-border);border-radius:8px;padding:14px;overflow-wrap:anywhere}.mise-review>div{display:grid;gap:4px}.mise-review dt{font-weight:600}.mise-review dd{color:var(--ui-text-muted)}
 .mise-checkout-left{display:flex;flex-direction:column;gap:24px;min-width:0}.mise-steps{display:flex;gap:24px;list-style:none;padding:0 0 28px;margin:0 0 28px;border-bottom:1px solid #dee2e6}.mise-steps li{display:flex;align-items:center;gap:10px;color:var(--ui-text-muted);font-weight:600;font-size:14px}.mise-steps li>span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ui-bg-page);border:1px solid #dee2e6}.mise-steps .active{color:#1971c2}.mise-steps .active>span{background:#1971c2;border-color:#1971c2;color:white}.mise-steps .completed{color:#087f5b}.mise-steps .completed>span{background:#c3fae8;border-color:#c3fae8}.mise-submitted{display:flex;align-items:center;gap:9px;color:#087f5b;font-size:14px;line-height:1.6;margin:14px 0}.mise-summary{position:sticky;top:89px}.mise-summary-product{display:flex;gap:16px;align-items:center;margin-bottom:22px}.mise-summary-product>div{min-width:0}.mise-summary-product h3{font-size:18px!important;margin-bottom:8px!important;line-height:1.35}.mise-summary-product p{font-size:14px;color:var(--ui-text-muted)}.mise-summary-image{width:72px;height:72px;flex-shrink:0;object-fit:cover;border-radius:8px;border:1px solid #dee2e6}.mise-order-number{overflow-wrap:anywhere;font-size:13px}.mise-payment-breakdown{margin-top:24px;background:transparent!important;border:0!important;border-top:1px solid #dee2e6!important;border-radius:0!important;padding:22px 0 0!important}.mise-summary-countdown{font-size:13px;font-variant-numeric:tabular-nums}.mise-field :disabled{background:var(--ui-bg-page);opacity:.7}fieldset{min-width:0}@media(max-width:760px){.mise-summary{position:static}.mise-steps{gap:14px;justify-content:space-between}.mise-steps li{font-size:12px;gap:6px}.mise-steps li>span{width:25px;height:25px}}

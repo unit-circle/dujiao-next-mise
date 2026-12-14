@@ -65,17 +65,72 @@ func (s *PaymentService) HandleSyncCallback(
 	}
 
 	callbackInput := PaymentCallbackInput{
-		PaymentID:   payment.ID,
-		OrderNo:     result.OrderNo,
-		ChannelID:   channel.ID,
-		Status:      result.Status,
-		ProviderRef: pickFirstNonEmpty(result.ProviderRef, payment.ProviderRef),
-		Amount:      result.Amount,
-		Currency:    strings.ToUpper(strings.TrimSpace(result.Currency)),
-		PaidAt:      result.PaidAt,
-		Payload:     payload,
+		verifiedAlipayTradeNo: verifiedAlipayReference(channel, payment, result, form),
+		PaymentID:             payment.ID,
+		OrderNo:               result.OrderNo,
+		ChannelID:             channel.ID,
+		Status:                result.Status,
+		ProviderRef:           pickFirstNonEmpty(result.ProviderRef, payment.ProviderRef),
+		Amount:                result.Amount,
+		Currency:              strings.ToUpper(strings.TrimSpace(result.Currency)),
+		PaidAt:                result.PaidAt,
+		Payload:               payload,
 	}
 	return s.HandleCallback(callbackInput)
+}
+
+// verifiedAlipayReference 只读取本次已验签、已校验商户归属的表单。
+// 易支付的 trade_no 是支付平台流水，不能当成支付宝交易号。
+func verifiedAlipayReference(channel *paymentdomain.PaymentChannel, payment *paymentdomain.Payment, result *paymentcontract.GatewayCallbackResult, form map[string][]string) string {
+	if channel == nil || payment == nil || result == nil || channel.ID == 0 || channel.ID != payment.ChannelID ||
+		channel.ProviderType != payment.ProviderType || channel.ChannelType != constants.PaymentChannelTypeAlipay ||
+		payment.ChannelType != constants.PaymentChannelTypeAlipay || result.Status != constants.PaymentStatusSuccess ||
+		result.OrderNo == "" || result.OrderNo != payment.GatewayOrderNo || result.ProviderRef == "" ||
+		!result.Amount.Decimal.IsPositive() || !result.Amount.Decimal.Equal(payment.Amount.Decimal) ||
+		!strings.EqualFold(result.Currency, "CNY") || !strings.EqualFold(payment.Currency, result.Currency) {
+		return ""
+	}
+	// 同名字段有多值时不判定原始流水，仍按原流程处理支付。
+	for _, values := range form {
+		if len(values) != 1 {
+			return ""
+		}
+	}
+	if len(form["trade_no"]) != 1 || form["trade_no"][0] != result.ProviderRef ||
+		len(form["out_trade_no"]) != 1 || form["out_trade_no"][0] != result.OrderNo {
+		return ""
+	}
+
+	var reference string
+	switch channel.ProviderType {
+	case constants.PaymentProviderOfficial:
+		reference = result.ProviderRef
+	case constants.PaymentProviderEpay:
+		if len(form["type"]) != 1 || form["type"][0] != "alipay" {
+			return ""
+		}
+		for _, key := range []string{"channel_order_no", "api_trade_no"} {
+			values := form[key]
+			if len(values) == 0 || values[0] == "" {
+				continue
+			}
+			if values[0] == result.ProviderRef || (reference != "" && reference != values[0]) {
+				return ""
+			}
+			reference = values[0]
+		}
+	default:
+		return ""
+	}
+	if reference == result.OrderNo || len(reference) < 16 || len(reference) > 64 {
+		return ""
+	}
+	for _, ch := range reference {
+		if ch < '0' || ch > '9' {
+			return ""
+		}
+	}
+	return reference
 }
 
 // HandlePaypalWebhook 处理 PayPal webhook。

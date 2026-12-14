@@ -3,6 +3,10 @@ import { reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Package } from 'lucide-vue-next'
 import { adminAPI } from '@/api/admin'
+import { useAdminAuthStore } from '@/stores/auth'
+import { listOrderProcurements } from '@/utils/procurementOrders'
+import DirectClosureNotice from './DirectClosureNotice.vue'
+import OrderReference from './OrderReference.vue'
 import type { AdminOrder, AdminOrderItem, AdminFulfillment, AdminProcurementOrder, AdminPayment } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
@@ -10,7 +14,7 @@ import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/compon
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Card, CardContent } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import PaymentReferences from './PaymentReferences.vue'
 import {
   orderStatusClass,
   orderStatusLabel,
@@ -47,7 +51,11 @@ const { t, locale } = useI18n()
 const detailLoading = ref(false)
 const detailError = ref('')
 const selectedOrder = ref<AdminOrder | null>(null)
-const procurementOrder = ref<AdminProcurementOrder | null | undefined>(null)
+const auth = useAdminAuthStore()
+const procurementOrders = ref<AdminProcurementOrder[]>([])
+const procurementLoading = ref(false)
+const procurementError = ref(false)
+let detailRequest = 0
 
 const refundSubmitting = ref(false)
 const refundError = ref('')
@@ -493,27 +501,33 @@ const submitManualConfirm = async () => {
 }
 
 const fetchOrderDetail = async (orderId: number) => {
+  const request = ++detailRequest
   detailLoading.value = true
   detailError.value = ''
   selectedOrder.value = null
-  procurementOrder.value = null
+  procurementOrders.value = []
+  procurementLoading.value = false
+  procurementError.value = false
   try {
     const response = await adminAPI.getOrder(orderId)
+    if (request !== detailRequest) return
     selectedOrder.value = response.data.data
     ensureRefundTabAvailable(selectedOrder.value)
-    try {
-      const procRes = await adminAPI.getProcurementOrders({ order_no: selectedOrder.value?.order_no, page_size: 1 })
-      const procList = procRes.data.data
-      if (Array.isArray(procList) && procList.length > 0) {
-        procurementOrder.value = procList[0]
-      }
-    } catch {
-      // silently ignore - procurement order may not exist
-    }
   } catch (err: any) {
-    detailError.value = err?.message || t('admin.orders.detailFetchFailed')
+    if (request === detailRequest) detailError.value = err?.message || t('admin.orders.detailFetchFailed')
+    return
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
+  }
+  if (!selectedOrder.value?.order_no || !auth.hasPermission('GET:/admin/procurement-orders')) return
+  procurementLoading.value = true
+  try {
+    const linked = await listOrderProcurements(selectedOrder.value.order_no)
+    if (request === detailRequest) procurementOrders.value = linked
+  } catch {
+    if (request === detailRequest) procurementError.value = true
+  } finally {
+    if (request === detailRequest) procurementLoading.value = false
   }
 }
 
@@ -594,6 +608,8 @@ const submitManualRefund = async () => {
 }
 
 const handleClose = () => {
+  detailRequest++
+  procurementOrders.value = []
   emit('update:modelValue', false)
   selectedOrder.value = null
   detailError.value = ''
@@ -610,27 +626,14 @@ const handleOpenFulfillment = (order: AdminOrder, parentId?: number) => {
 
 // Watch for the order prop to trigger detail fetch
 watch(
-  () => props.order,
-  (newOrder) => {
-    if (newOrder && props.modelValue) {
+  [() => props.order, () => props.modelValue],
+  ([newOrder, open]) => {
+    if (newOrder && open) {
       refundTab.value = defaultRefundTab(newOrder)
       resetRefundForm()
       resetManualRefundForm()
       resetManualConfirmForm()
       fetchOrderDetail(newOrder.id)
-    }
-  }
-)
-
-watch(
-  () => props.modelValue,
-  (open) => {
-    if (open && props.order) {
-      refundTab.value = defaultRefundTab(props.order)
-      resetRefundForm()
-      resetManualRefundForm()
-      resetManualConfirmForm()
-      fetchOrderDetail(props.order.id)
     }
     if (!open) {
       handleClose()
@@ -663,7 +666,7 @@ watch(
             <Card class="min-w-0 rounded-lg border-border bg-background shadow-none">
               <CardContent class="p-3">
                 <div class="text-xs text-muted-foreground">{{ t('admin.orders.detailOrderNo') }}</div>
-                <div class="mt-1 break-all font-mono text-foreground">{{ selectedOrder.order_no }}</div>
+                <OrderReference :number="selectedOrder.order_no" />
               </CardContent>
             </Card>
             <Card class="min-w-0 rounded-lg border-border bg-background shadow-none">
@@ -684,6 +687,7 @@ watch(
               <CardContent class="p-3">
                 <div class="text-xs text-muted-foreground">{{ t('admin.orders.detailStatus') }}</div>
                 <div class="text-sm text-foreground">{{ statusLabel(selectedOrder.status) }}</div>
+                <DirectClosureNotice :closure="selectedOrder.direct_closure" />
               </CardContent>
             </Card>
             <Card class="min-w-0 rounded-lg border-border bg-background shadow-none">
@@ -898,7 +902,9 @@ watch(
               <div v-for="child in selectedOrder.children" :key="child.id" class="rounded-xl border border-border bg-background p-4">
                 <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div class="min-w-0">
-                    <div class="break-all text-xs text-muted-foreground">{{ t('orderDetail.childOrderNo') }}：{{ child.order_no }}</div>
+                    <div class="text-xs text-muted-foreground">{{ t('orderDetail.childOrderNo') }}</div>
+                    <OrderReference class="text-xs" :number="child.order_no" />
+                    <DirectClosureNotice :closure="child.direct_closure" />
                     <div class="text-xs text-muted-foreground mt-1">{{ t('orderDetail.childOrderAmount') }}：{{ formatMoney(child.total_amount, child.currency || selectedOrder.currency) }}</div>
                   </div>
                   <div class="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end">
@@ -1023,9 +1029,11 @@ watch(
             </div>
           </div>
 
-          <div v-if="procurementOrder" class="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
-            <h3 class="text-sm font-semibold text-indigo-800 mb-3">{{ t('orderDetail.procurementTitle') }}</h3>
-            <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+          <div v-if="procurementLoading" class="h-14 animate-pulse rounded-xl bg-muted/40" role="status" :aria-label="t('orderDetail.procurementTitle')" />
+          <div v-else-if="procurementError" class="text-sm text-destructive" role="alert">{{ t('procurement.associationError') }}</div>
+          <div v-else-if="procurementOrders.length" class="rounded-xl border border-border bg-muted/20 p-4">
+            <h3 class="text-sm font-semibold text-foreground">{{ t('orderDetail.procurementTitle') }} ({{ procurementOrders.length }})</h3>
+            <div v-for="procurementOrder in procurementOrders" :key="procurementOrder.id" class="mt-3 grid grid-cols-1 gap-3 border-t border-border pt-3 text-sm sm:grid-cols-2">
               <div>
                 <span class="text-xs text-muted-foreground">{{ t('procurement.columns.id') }}:</span>
                 <span class="ml-1 font-mono">{{ procurementOrder.id }}</span>
@@ -1051,14 +1059,19 @@ watch(
                 <span class="ml-1 break-words">{{ procurementOrder.connection?.name || procurementOrder.connection_id || '-' }}</span>
               </div>
               <div>
-                <span class="text-xs text-muted-foreground">{{ t('procurement.columns.upstreamOrderNo') }}:</span>
-                <span class="ml-1 break-all font-mono">{{ procurementOrder.upstream_order_no || '-' }}</span>
+                <span class="text-xs text-muted-foreground">{{ t('procurement.columns.upstreamAmount') }}</span>
+                <span class="ml-1">{{ formatMoney(procurementOrder.upstream_amount, procurementOrder.upstream_currency) }}</span>
               </div>
               <div>
-                <span class="text-xs text-muted-foreground">{{ t('procurement.columns.upstreamAmount') }}:</span>
-                <span class="ml-1">{{ procurementOrder.upstream_amount || '-' }}</span>
+                <span class="text-xs text-muted-foreground">{{ t('procurement.columns.localOrderNo') }}</span>
+                <OrderReference :number="procurementOrder.local_order_no" />
               </div>
-              <div v-if="procurementOrder.error_message">
+              <div>
+                <span class="text-xs text-muted-foreground">{{ t('procurement.columns.upstreamOrderNo') }}</span>
+                <OrderReference :number="procurementOrder.upstream_order_no" :connection="procurementOrder.connection" />
+              </div>
+              <DirectClosureNotice class="sm:col-span-2" :closure="procurementOrder.direct_closure" />
+              <div v-if="procurementOrder.error_message && !procurementOrder.direct_closure">
                 <span class="text-xs text-muted-foreground">{{ t('procurement.columns.errorMessage') }}:</span>
                 <span class="ml-1 break-words text-xs text-red-600">{{ procurementOrder.error_message }}</span>
               </div>
@@ -1073,44 +1086,25 @@ watch(
             >
               {{ t('admin.orders.detailWalletOnlyNoOnlinePayments') }}
             </div>
-            <div v-if="selectedOrder.payments && selectedOrder.payments.length">
-              <div class="overflow-x-auto">
-                <Table class="min-w-[760px]">
-                <TableHeader class="bg-muted/40 text-xs uppercase text-muted-foreground">
-                  <TableRow>
-                    <TableHead class="px-4 py-3">{{ t('admin.payments.table.paymentId') }}</TableHead>
-                    <TableHead class="px-4 py-3">{{ t('admin.payments.table.channel') }}</TableHead>
-                    <TableHead class="px-4 py-3">{{ t('admin.payments.table.status') }}</TableHead>
-                    <TableHead class="px-4 py-3">{{ t('admin.payments.table.feeRate') }}</TableHead>
-                    <TableHead class="px-4 py-3">{{ t('admin.payments.table.amount') }}</TableHead>
-                    <TableHead class="px-4 py-3">{{ t('admin.payments.table.createdAt') }}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody class="divide-y divide-border">
-                  <TableRow v-for="payment in selectedOrder.payments" :key="payment.id" class="hover:bg-muted/30">
-                    <TableCell class="px-4 py-3">
-                      <div class="flex items-center gap-2">
-                        <IdCell :value="payment.id" />
-                        <a :href="paymentLink(payment.id)" target="_blank" rel="noopener" class="text-primary underline-offset-4 hover:underline text-xs">
-                          {{ t('admin.payments.view') }}
-                        </a>
-                      </div>
-                    </TableCell>
-                    <TableCell class="px-4 py-3 text-xs">
-                      <div class="text-foreground">{{ payment.channel_name || '-' }}</div>
-                      <div class="text-muted-foreground">{{ providerTypeLabel(payment.provider_type) }} / {{ paymentChannelTypeLabel(payment) }}</div>
-                    </TableCell>
-                    <TableCell class="px-4 py-3 text-xs">
-                      <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="paymentStatusClass(payment.status)">
-                        {{ paymentStatusLabel(payment.status) }}
-                      </span>
-                    </TableCell>
-                    <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ formatFeeRate(payment) }}</TableCell>
-                    <TableCell class="px-4 py-3 font-mono text-foreground">{{ formatMoney(payment.amount, payment.currency) }}</TableCell>
-                    <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ formatDate(payment.created_at) }}</TableCell>
-                  </TableRow>
-                </TableBody>
-                </Table>
+            <div v-if="selectedOrder.payments && selectedOrder.payments.length" class="space-y-3">
+              <div v-for="payment in selectedOrder.payments" :key="payment.id" class="rounded-lg border border-border bg-background p-3 text-xs">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <div class="flex items-center gap-1">{{ t('admin.payments.table.paymentId') }} <IdCell :value="payment.id" /></div>
+                  <span class="break-words font-medium text-foreground">{{ payment.channel_name || paymentChannelTypeLabel(payment) }}</span>
+                  <span class="inline-flex rounded-full border px-2.5 py-1" :class="paymentStatusClass(payment.status)">
+                    {{ paymentStatusLabel(payment.status) }}
+                  </span>
+                  <span class="ml-auto font-mono text-sm font-semibold text-foreground">{{ formatMoney(payment.amount, payment.currency) }}</span>
+                  <a v-if="auth.hasPermission('GET:/admin/payments')" :href="paymentLink(payment.id)" target="_blank" rel="noopener" class="text-primary underline-offset-4 hover:underline">
+                    {{ t('admin.payments.view') }}
+                  </a>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                  <span>{{ providerTypeLabel(payment.provider_type) }} / {{ paymentChannelTypeLabel(payment) }}</span>
+                  <span>{{ t('admin.payments.table.feeRate') }} {{ formatFeeRate(payment) }}</span>
+                  <span>{{ t('admin.payments.table.createdAt') }} {{ formatDate(payment.created_at) }}</span>
+                </div>
+                <PaymentReferences v-if="auth.hasPermission('GET:/admin/payments')" class="mt-3 border-t border-border pt-3" :payment="payment" />
               </div>
             </div>
             <div v-else class="text-xs text-muted-foreground">{{ t('admin.payments.empty') }}</div>

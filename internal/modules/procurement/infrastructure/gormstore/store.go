@@ -92,9 +92,12 @@ func (s *Store) UpdateStatus(id uint, fromStatus, toStatus string, updates map[s
 		updates = map[string]interface{}{}
 	}
 	updates["status"] = toStatus
-	result := s.db.Model(&procurementdomain.Order{}).
-		Where("id = ? AND deleted_at IS NULL AND status = ?", id, fromStatus).
-		Updates(updates)
+	query := s.db.Model(&procurementdomain.Order{}).Where("id = ? AND deleted_at IS NULL AND status = ?", id, fromStatus)
+	if fromStatus == "accepted" && fromStatus != toStatus {
+		// EndDirectClosure owns this transition once a verified release is recorded.
+		query = query.Where("NOT EXISTS (SELECT 1 FROM orders WHERE orders.id = procurement_orders.local_order_id AND orders.direct_closure_status <> '')")
+	}
+	result := query.Updates(updates)
 	return result.RowsAffected == 1, result.Error
 }
 
@@ -104,7 +107,7 @@ func (s *Store) List(filter procurementcontract.ListFilter) ([]procurementdomain
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	query = preloadProcurement(query.Order("created_at DESC"))
+	query = preloadProcurement(query.Order("created_at DESC, id DESC"))
 	if filter.Page > 0 && filter.PageSize > 0 {
 		query = query.Offset((filter.Page - 1) * filter.PageSize).Limit(filter.PageSize)
 	}
@@ -167,7 +170,11 @@ func applyFilter(query *gorm.DB, filter procurementcontract.ListFilter) *gorm.DB
 		query = query.Where("status = ?", filter.Status)
 	}
 	if filter.LocalOrderNo != "" {
-		query = query.Where("local_order_no = ?", filter.LocalOrderNo)
+		// 子单为采购绑定单位。按主单号查出所有子单，不用前缀推断归属。
+		query = query.Where("(local_order_no = ? OR local_order_id IN ("+
+			"SELECT child.id FROM orders child JOIN orders parent ON parent.id = child.parent_id "+
+			"WHERE child.deleted_at IS NULL AND parent.deleted_at IS NULL AND parent.parent_id IS NULL AND parent.order_no = ?))",
+			filter.LocalOrderNo, filter.LocalOrderNo)
 	}
 	if filter.UpstreamOrderNo != "" {
 		query = query.Where("upstream_order_no = ?", filter.UpstreamOrderNo)

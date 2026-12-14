@@ -8,6 +8,7 @@ type ListFilter struct {
 	PageSize     int
 	UserID       uint
 	OrderID      uint
+	OrderNo      string
 	ChannelID    uint
 	ProviderType string
 	ChannelType  string

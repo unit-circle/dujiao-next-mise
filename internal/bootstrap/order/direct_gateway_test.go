@@ -1,6 +1,7 @@
 package orderwiring
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -81,7 +82,7 @@ func TestCustomCodexBindingRetriesKeepOneOwnerAndSelection(t *testing.T) {
 	wg.Wait()
 	close(results)
 	for binding := range results {
-		if binding.UserID != 10 || binding.Quote.CodexCredits != 750 || binding.Retail != "222.08" || binding.ChildOrderNo() != (misequote.Binding{Quote: quote}).ChildOrderNo() {
+		if !binding.AutoRefundOnRelease || binding.UserID != 10 || binding.Quote.CodexCredits != 750 || binding.Retail != "222.08" || binding.ChildOrderNo() != (misequote.Binding{Quote: quote}).ChildOrderNo() {
 			t.Fatalf("binding changed: %+v", binding)
 		}
 	}
@@ -101,5 +102,22 @@ func TestCustomCodexBindingRetriesKeepOneOwnerAndSelection(t *testing.T) {
 	target.Retail = "999.00"
 	if _, err := g.Bind(target, 10, quote); err == nil {
 		t.Fatal("accepted custom retail changed")
+	}
+}
+
+func TestLegacyBindingCannotOptInOnRetry(t *testing.T) {
+	refs := &codexRefs{values: map[string]string{}}
+	g := directGateway{&container.Container{SiteConnectionRepo: refs}}
+	q := misequote.Quote{ConnectionID: 3, ID: "before-release", SKU: "sample", Currency: "CNY", Total: "1000", ExpiresAt: time.Now().Add(time.Minute)}
+	target := oc.DirectTarget{ConnectionID: 3, ProductID: 44, SKUID: 5, SKU: q.SKU, Retail: "12.00"}
+	legacy := misequote.Binding{Quote: q, ProductID: 44, SKUID: 5, UserID: 1, UpstreamSKUID: 99, Retail: "12.00"}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs.values["3/direct_order/"+legacy.ChildOrderNo()] = string(raw)
+	retry, err := g.Bind(target, 1, q)
+	if err != nil || retry.AutoRefundOnRelease {
+		t.Fatalf("legacy eligibility changed on retry: %v", err)
 	}
 }

@@ -53,7 +53,7 @@
       />
 
       <div v-else class="space-y-6">
-        <MiseDeliveryStatus :order-no="order.order_no" />
+        <MiseDeliveryStatus v-if="!order.direct_closure" :order-no="order.order_no" />
         <SmsOrderAccess :order="order" />
         <OrderAfterSaleAccess :order="order" />
         <div class="theme-float rounded-[22px] bg-card p-5 md:p-6">
@@ -69,8 +69,8 @@
                 order.currency) }}</div>
             </div>
             <div class="flex items-center gap-3">
-              <Badge :variant="statusVariant(order.status)" size="sm">
-                {{ statusLabel(order.status) }}
+              <Badge :variant="statusVariant(orderDisplayStatus(order))" size="sm">
+                {{ statusLabel(orderDisplayStatus(order)) }}
               </Badge>
               <Button v-if="order.status === 'pending_payment'" as-child size="sm" class="rounded-full bg-foreground font-semibold text-background hover:bg-foreground/85">
                 <router-link :to="`/pay?order_no=${order.order_no}`">{{ t('orderDetail.payNow') }}</router-link>
@@ -433,6 +433,7 @@
 </template>
 
 <script setup lang="ts">
+import { orderDisplayStatus } from '@/utils/status'
 import SmsOrderAccess from "@/components/SmsOrderAccess.vue"
 import OrderAfterSaleAccess from "@/components/OrderAfterSaleAccess.vue"
 import MiseDeliveryStatus from "@/components/MiseDeliveryStatus.vue"

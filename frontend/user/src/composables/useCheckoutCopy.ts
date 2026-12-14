@@ -7,23 +7,43 @@ import { checkoutCopyText } from '../utils/checkoutCopy'
 export function useCheckoutCopy() {
   const { t, locale } = useI18n()
   const app = useAppStore()
-  const configured = ref<unknown>()
+  const configured = ref<Record<string, Record<string, string>> | undefined>()
+  let pending = false
   let disposed = false
+  let timer: ReturnType<typeof setInterval> | undefined
 
-  // Re-entering checkout reads the latest saved copy without resetting order state.
-  onMounted(async () => {
+  const refresh = async () => {
+    if (pending || disposed || document.visibilityState === 'hidden') return
+    pending = true
     try {
       const response = await configAPI.get()
-      if (!disposed) configured.value = response.data?.data?.direct_checkout_copy ?? {}
+      const config = response.data?.data
+      if (!disposed && config && typeof config === 'object') {
+        configured.value = config.direct_checkout_copy || {}
+      }
     } catch {
-      // Keep the site's last loaded copy when the request fails.
+      // Keep the most recent copy when offline; checkout state is independent.
+    } finally {
+      pending = false
     }
-  })
-  onUnmounted(() => { disposed = true })
+  }
 
-  const copy = (field: string, fallbackKey = `mise.${field}`) => checkoutCopyText(
-    configured.value ?? app.config?.direct_checkout_copy,
-    locale.value, field, fallbackKey ? t(fallbackKey) : '',
-  )
+  const copy = (field: string, fallbackKey = `mise.${field}`) => {
+    const settings = configured.value ?? app.config?.direct_checkout_copy
+    return checkoutCopyText(settings, locale.value, field, fallbackKey ? t(fallbackKey) : '')
+  }
+
+  onMounted(() => {
+    void refresh()
+    timer = setInterval(refresh, 5000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+  })
+  onUnmounted(() => {
+    disposed = true
+    clearInterval(timer)
+    window.removeEventListener('focus', refresh)
+    document.removeEventListener('visibilitychange', refresh)
+  })
   return { copy }
 }

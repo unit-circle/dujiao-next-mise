@@ -85,7 +85,7 @@ func TestDirectQuoteAuthorizationAndNoCredentialInTicket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(r.Ticket, ".")[1])
+	payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(unsealForTest(t, s, r.Ticket), ".")[1])
 	if strings.Contains(string(payload), "synthetic-sensitive-value") {
 		t.Fatal("credential persisted in ticket")
 	}
@@ -225,7 +225,7 @@ func TestDirectQuoteTeamIsVerifiedAndSignedToActor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	parts := strings.Split(r.Ticket, ".")
+	parts := strings.Split(unsealForTest(t, s, r.Ticket), ".")
 	payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims map[string]any
 	if e = json.Unmarshal(payload, &claims); e != nil {
@@ -234,7 +234,7 @@ func TestDirectQuoteTeamIsVerifiedAndSignedToActor(t *testing.T) {
 	claims["account_team_id"] = 8
 	changed, _ := json.Marshal(claims)
 	parts[1] = base64.RawURLEncoding.EncodeToString(changed)
-	if _, e = s.Order(context.Background(), 10, strings.Join(parts, "."), "127.0.0.1"); e == nil || o.calls != 0 {
+	if _, e = s.Order(context.Background(), 10, resealForTest(t, s, strings.Join(parts, ".")), "127.0.0.1"); e == nil || o.calls != 0 {
 		t.Fatal("unsigned team retarget accepted")
 	}
 	if _, e = s.Order(context.Background(), 10, r.Ticket, "127.0.0.1"); e != nil {
@@ -243,4 +243,58 @@ func TestDirectQuoteTeamIsVerifiedAndSignedToActor(t *testing.T) {
 	if o.binding.AccountTeamID != 7 || o.binding.UserID != 10 {
 		t.Fatalf("lost team/actor binding %+v", o.binding)
 	}
+}
+
+func unsealForTest(t *testing.T, s *DirectQuoteService, ticket string) string {
+	t.Helper()
+	signed, err := s.openTicket(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func TestDirectQuoteOpaqueAndBoundedLegacyTickets(t *testing.T) {
+	ctx := context.Background()
+	g := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute)}
+	s := NewDirectQuoteService(g, &quoteOrderFake{}, strings.Repeat("test-only-", 8))
+	r, err := s.Create(ctx, 10, ordercontract.DirectQuoteInput{SKUCode: "chatgpt-plus-us-code", Consent: true, Inputs: map[string]string{"session": "synthetic-sensitive-value"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opaque, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(r.Ticket, ticketPrefix))
+	if err != nil || strings.Contains(string(opaque), "synthetic-request") || strings.Contains(string(opaque), "connection_id") {
+		t.Fatal("supplier metadata visible in ticket")
+	}
+	signed := unsealForTest(t, s, r.Ticket)
+	second, err := s.sealTicket(signed)
+	if err != nil || second == r.Ticket {
+		t.Fatal("missing nonce randomization")
+	}
+	s.legacyIssuedBefore = time.Now()
+	if _, err = s.Status(ctx, 10, signed); err != nil {
+		t.Fatal("in-flight quote unavailable", err)
+	}
+	if _, err = s.Status(ctx, 11, signed); err == nil {
+		t.Fatal("legacy buyer mismatch")
+	}
+	if _, err = s.Status(ctx, 10, signed+"x"); err == nil {
+		t.Fatal("legacy signature mismatch")
+	}
+	s.legacyIssuedBefore = time.Now().Add(-ticketTTL - time.Second)
+	if _, err = s.Status(ctx, 10, signed); err == nil {
+		t.Fatal("legacy transition window not enforced")
+	}
+	if _, err = s.Status(ctx, 10, r.Ticket); err != nil {
+		t.Fatal("envelope wrongly expired", err)
+	}
+}
+
+func resealForTest(t *testing.T, s *DirectQuoteService, signed string) string {
+	t.Helper()
+	ticket, err := s.sealTicket(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ticket
 }

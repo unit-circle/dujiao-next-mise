@@ -1,11 +1,13 @@
-import { afterSalesMessages } from './afterSales'
 import { checkoutCopyMessages } from './checkoutCopy'
+import { fundingMessages } from './upstreamFunding'
+import { afterSalesMessages } from './afterSales'
 import { smsReceiveMessages } from './smsReceive'
 import { createI18n } from 'vue-i18n'
 
 const messages = {
   'zh-CN': {
     checkoutCopy: checkoutCopyMessages['zh-CN'],
+    funding: fundingMessages['zh-CN'],
     smsReceive: smsReceiveMessages['zh-CN'],
     afterSales: afterSalesMessages['zh-CN'],
     // wallet-console-start
@@ -182,6 +184,16 @@ const messages = {
     },
     procurement: {
       title: '采购单管理',
+      referenceCopied: '已复制编号',
+      openUpstream: '查看上游订单',
+      associationError: '关联采购单加载失败，请重新打开订单详情。',
+      closure: {
+        ineligible: '直充已关闭，账号不符合要求',
+        undelivered: '直充已关闭，未交付',
+        pending: '余额退款处理中',
+        credited: '已退至余额',
+        review: '退款待人工核查',
+      },
       subtitle: '管理上游采购单，查看采购状态与利润',
       status: {
         pending: '待处理',
@@ -231,9 +243,9 @@ const messages = {
         allConnections: '全部连接',
         connectionId: '连接 ID',
         orderNo: '订单号搜索',
-        orderNoPlaceholder: '输入订单号…',
+        orderNoPlaceholder: '本店主单号或子单号',
         upstreamOrderNo: '上游订单号',
-        upstreamOrderNoPlaceholder: '输入上游订单号…',
+        upstreamOrderNoPlaceholder: '完整上游订单号',
         dateRange: '日期范围',
         search: '搜索',
       },
@@ -1107,7 +1119,9 @@ const messages = {
         empty: '暂无订单',
         filterUserId: '用户ID',
         filterUserKeyword: '用户邮箱 / 昵称 / 第三方账号',
-        filterOrderNo: '订单号',
+        filterOrderNo: '主单号或子单号',
+        filterUpstreamNo: '上游订单号',
+        filterPaymentNo: '支付单号或支付宝交易号',
         filterGuestEmail: '游客邮箱',
         filterProductKeyword: '商品名称',
         filterCreatedRange: '创建时间',
@@ -1292,6 +1306,11 @@ const messages = {
         detailPaidAt: '支付时间',
         detailExpiredAt: '过期时间',
         detailProviderRef: '平台订单号',
+        filterReference: '订单号、充值单号、商户单号、平台或支付宝交易号',
+        merchantOrderNo: '商户订单号',
+        epayReference: '易支付流水号',
+        alipayTradeNo: '支付宝交易号',
+        unavailable: '未获取',
         detailPayUrl: '支付链接',
         detailQrCode: '二维码内容',
         detailPayload: '回调内容',
@@ -4839,6 +4858,7 @@ const messages = {
   },
   'zh-TW': {
     checkoutCopy: checkoutCopyMessages['zh-TW'],
+    funding: fundingMessages['zh-TW'],
     smsReceive: smsReceiveMessages['zh-TW'],
     afterSales: afterSalesMessages['zh-TW'],
     // wallet-console-start
@@ -5015,6 +5035,16 @@ const messages = {
     },
     procurement: {
       title: '採購單管理',
+      referenceCopied: '已複製編號',
+      openUpstream: '查看上游訂單',
+      associationError: '關聯採購單載入失敗，請重新開啟訂單詳情。',
+      closure: {
+        ineligible: '直充已關閉，帳號不符合要求',
+        undelivered: '直充已關閉，未交付',
+        pending: '餘額退款處理中',
+        credited: '已退至餘額',
+        review: '退款待人工核查',
+      },
       subtitle: '管理上游採購單，查看採購狀態與利潤',
       status: {
         pending: '待處理',
@@ -5064,9 +5094,9 @@ const messages = {
         allConnections: '全部連接',
         connectionId: '連接 ID',
         orderNo: '訂單號搜尋',
-        orderNoPlaceholder: '輸入訂單號…',
+        orderNoPlaceholder: '本店主單號或子單號',
         upstreamOrderNo: '上游訂單號',
-        upstreamOrderNoPlaceholder: '輸入上游訂單號…',
+        upstreamOrderNoPlaceholder: '完整上游訂單號',
         dateRange: '日期範圍',
         search: '搜尋',
       },
@@ -5940,7 +5970,9 @@ const messages = {
         empty: '暫無訂單',
         filterUserId: '用戶ID',
         filterUserKeyword: '用戶信箱 / 暱稱 / 第三方帳號',
-        filterOrderNo: '訂單號',
+        filterOrderNo: '主單號或子單號',
+        filterUpstreamNo: '上游訂單號',
+        filterPaymentNo: '支付單號或支付寶交易號',
         filterGuestEmail: '訪客信箱',
         filterProductKeyword: '商品名稱',
         filterCreatedRange: '建立時間',
@@ -6125,6 +6157,11 @@ const messages = {
         detailPaidAt: '支付時間',
         detailExpiredAt: '過期時間',
         detailProviderRef: '平台訂單號',
+        filterReference: '訂單號、充值單號、商戶單號、平台或支付寶交易號',
+        merchantOrderNo: '商戶訂單號',
+        epayReference: '易支付流水號',
+        alipayTradeNo: '支付寶交易號',
+        unavailable: '未取得',
         detailPayUrl: '支付連結',
         detailQrCode: 'QRCode 內容',
         detailPayload: '回調內容',
@@ -9672,6 +9709,7 @@ const messages = {
   },
   'en-US': {
     checkoutCopy: checkoutCopyMessages['en-US'],
+    funding: fundingMessages['en-US'],
     smsReceive: smsReceiveMessages['en-US'],
     afterSales: afterSalesMessages['en-US'],
     // wallet-console-start
@@ -9848,6 +9886,16 @@ const messages = {
     },
     procurement: {
       title: 'Procurement Orders',
+      referenceCopied: 'Reference copied',
+      openUpstream: 'View supplier order',
+      associationError: 'Could not load linked purchases. Reopen the order to retry.',
+      closure: {
+        ineligible: 'Direct delivery closed. Account not eligible.',
+        undelivered: 'Direct delivery closed without fulfillment.',
+        pending: 'Wallet refund processing',
+        credited: 'Credited to wallet',
+        review: 'Refund awaiting manual review',
+      },
       subtitle: 'Manage upstream procurement orders, track status and profit',
       status: {
         pending: 'Pending',
@@ -9897,9 +9945,9 @@ const messages = {
         allConnections: 'All Connections',
         connectionId: 'Connection ID',
         orderNo: 'Order No',
-        orderNoPlaceholder: 'Enter order no…',
+        orderNoPlaceholder: 'Parent or child order no.',
         upstreamOrderNo: 'Upstream Order No',
-        upstreamOrderNoPlaceholder: 'Enter upstream order no…',
+        upstreamOrderNoPlaceholder: 'Full supplier order no.',
         dateRange: 'Date Range',
         search: 'Search',
       },
@@ -10773,7 +10821,9 @@ const messages = {
         empty: 'No orders',
         filterUserId: 'User ID',
         filterUserKeyword: 'User email / nickname / third-party account',
-        filterOrderNo: 'Order No',
+        filterOrderNo: 'Parent or child order no.',
+        filterUpstreamNo: 'supplier order no.',
+        filterPaymentNo: 'payment or Alipay ID',
         filterGuestEmail: 'Guest Email',
         filterProductKeyword: 'Product Name',
         filterCreatedRange: 'Created Range',
@@ -10958,6 +11008,11 @@ const messages = {
         detailPaidAt: 'Paid At',
         detailExpiredAt: 'Expired At',
         detailProviderRef: 'Provider Ref',
+        filterReference: 'Order, recharge, merchant, provider or Alipay ID',
+        merchantOrderNo: 'Merchant order no.',
+        epayReference: 'Epay reference',
+        alipayTradeNo: 'Alipay transaction ID',
+        unavailable: 'Unavailable',
         detailPayUrl: 'Pay URL',
         detailQrCode: 'QR Code',
         detailPayload: 'Payload',

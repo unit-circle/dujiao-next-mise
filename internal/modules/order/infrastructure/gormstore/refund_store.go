@@ -16,6 +16,17 @@ import (
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 )
 
+// HasConflictingAfterSales reads from the same transaction as the locked
+// orders. A previous settlement is a conflict even if its active flag cleared.
+func (tx transaction) HasConflictingAfterSales(childID, parentID uint) (bool, error) {
+	ids := []uint{childID, parentID}
+	var count int64
+	err := tx.db.Table("aftersales_requests").
+		Where("active_order_id IN ? OR (order_id IN ? AND status <> ?)", ids, ids, "rejected").
+		Count(&count).Error
+	return count > 0, err
+}
+
 // Create 创建退款记录
 func (r *Store) CreateRefundRecord(record *orderdomain.OrderRefundRecord) error {
 	if record == nil {

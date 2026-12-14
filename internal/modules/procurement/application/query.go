@@ -93,19 +93,27 @@ func (s *Service) fillParentOrderNos(orders []procurementdomain.Order) {
 		parentMap[o.ID] = &order
 	}
 
+	// GetByIDs 不加载子单。仅在历史退款确实需要回填时，按主单核实是否为单个子单。
+	checked := make(map[uint]bool)
 	for i := range orders {
-		if orders[i].LocalOrder != nil && orders[i].LocalOrder.ParentID != nil {
-			if parent := parentMap[*orders[i].LocalOrder.ParentID]; parent != nil {
+		if local := orders[i].LocalOrder; local != nil && local.ParentID != nil {
+			if parent := parentMap[*local.ParentID]; parent != nil {
 				orders[i].ParentOrderNo = parent.OrderNo
-				applyProcurementLocalRefundedAmountFallback(orders[i].LocalOrder, parent)
+				if !checked[parent.ID] && parent.RefundedAmount.Decimal.IsPositive() && local.RefundedAmount.Decimal.IsZero() {
+					checked[parent.ID] = true
+					if full, err := s.orderRepo.GetByID(parent.ID); err == nil && full != nil {
+						parent.Children = full.Children
+					}
+				}
+				applyProcurementLocalRefundedAmountFallback(local, parent)
 			}
 		}
 	}
 }
 
-// applyProcurementLocalRefundedAmountFallback 在子订单退款金额为空时回填父订单退款金额，便于采购单视图展示。
+// 多个子单时无法确定主单累计退款归属，不能将其显示为每个子单的退款。
 func applyProcurementLocalRefundedAmountFallback(localOrder *procurementdomain.LocalOrder, parentOrder *procurementdomain.LocalOrder) {
-	if localOrder == nil || parentOrder == nil {
+	if localOrder == nil || parentOrder == nil || len(parentOrder.Children) != 1 || parentOrder.Children[0].ID != localOrder.ID {
 		return
 	}
 	localRefunded := localOrder.RefundedAmount.Decimal.Round(2)

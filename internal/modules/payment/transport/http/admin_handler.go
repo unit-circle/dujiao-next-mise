@@ -29,6 +29,7 @@ type AdminPaymentListFilter struct {
 	PageSize     int
 	UserID       uint
 	OrderID      uint
+	OrderNo      string
 	ChannelID    uint
 	ProviderType string
 	ChannelType  string
@@ -63,6 +64,7 @@ type AdminRechargeLookup interface {
 // AdminPaymentItem 支付记录返回
 type AdminPaymentItem struct {
 	paymentdomain.Payment
+	AlipayTradeNo      string `json:"alipay_trade_no,omitempty"`
 	ChannelName        string `json:"channel_name"`
 	DisplayChannelType string `json:"display_channel_type,omitempty"`
 	OrderNo            string `json:"order_no,omitempty"`
@@ -211,6 +213,7 @@ func (h *AdminHandler) GetAdminPayments(c *gin.Context) {
 		safePayment := redactAdminPayment(payment)
 		items = append(items, AdminPaymentItem{
 			Payment:            safePayment,
+			AlipayTradeNo:      payment.AlipayTradeNo,
 			ChannelName:        channelNameMap[payment.ChannelID],
 			DisplayChannelType: paymentDisplayChannelType(payment),
 			OrderNo:            orderNoMap[payment.OrderID],
@@ -330,6 +333,7 @@ func (h *AdminHandler) GetAdminPayment(c *gin.Context) {
 	safePayment := redactAdminPayment(*payment)
 	response.Success(c, AdminPaymentItem{
 		Payment:            safePayment,
+		AlipayTradeNo:      payment.AlipayTradeNo,
 		ChannelName:        channelNameMap[payment.ChannelID],
 		DisplayChannelType: paymentDisplayChannelType(*payment),
 		OrderNo:            orderNoMap[payment.OrderID],
@@ -391,6 +395,7 @@ func buildAdminPaymentFilter(c *gin.Context, page, pageSize int) (AdminPaymentLi
 		PageSize:     pageSize,
 		UserID:       userID,
 		OrderID:      orderID,
+		OrderNo:      strings.TrimSpace(c.Query("order_no")),
 		ChannelID:    channelID,
 		ProviderType: strings.TrimSpace(c.Query("provider_type")),
 		ChannelType:  strings.TrimSpace(c.Query("channel_type")),

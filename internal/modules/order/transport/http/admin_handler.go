@@ -18,6 +18,7 @@ import (
 
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
+	"github.com/dujiao-next/internal/shared/misequote"
 
 	"github.com/gin-gonic/gin"
 )
@@ -31,18 +32,20 @@ var (
 
 // OrderListFilter 管理端订单列表过滤。
 type OrderListFilter struct {
-	Page           int
-	PageSize       int
-	UserID         uint
-	UserKeyword    string
-	Status         string
-	OrderNo        string
-	GuestEmail     string
-	ProductKeyword string
-	CreatedFrom    *time.Time
-	CreatedTo      *time.Time
-	SortBy         string
-	SortOrder      string
+	Page                int
+	PageSize            int
+	UserID              uint
+	UserKeyword         string
+	Status              string
+	OrderNo             string
+	IncludePaymentRefs  bool
+	IncludeUpstreamRefs bool
+	GuestEmail          string
+	ProductKeyword      string
+	CreatedFrom         *time.Time
+	CreatedTo           *time.Time
+	SortBy              string
+	SortOrder           string
 }
 
 // OrderQuery 管理端订单查询与状态更新端口。
@@ -84,6 +87,11 @@ type AccountingPolicy interface {
 	RefundReversesCost() bool
 }
 
+// ReferenceAuthorizer 检索或展示跨模块单号前，检查对应资源的读取权限。
+type ReferenceAuthorizer interface {
+	EnforceAdmin(adminID uint, resource, method string) (bool, error)
+}
+
 // AdminHandler 处理后台订单 HTTP。
 type AdminHandler struct {
 	orders     OrderQuery
@@ -93,6 +101,7 @@ type AdminHandler struct {
 	payments   PaymentDirectory
 	channels   PaymentChannelDirectory
 	accounting AccountingPolicy
+	authz      ReferenceAuthorizer
 }
 
 func NewAdminHandler(
@@ -103,6 +112,7 @@ func NewAdminHandler(
 	payments PaymentDirectory,
 	channels PaymentChannelDirectory,
 	accounting AccountingPolicy,
+	authz ReferenceAuthorizer,
 ) *AdminHandler {
 	if orders == nil || users == nil || coupons == nil || promotions == nil || payments == nil || channels == nil || accounting == nil {
 		panic("order admin handler: required dependency is nil")
@@ -115,19 +125,52 @@ func NewAdminHandler(
 		payments:   payments,
 		channels:   channels,
 		accounting: accounting,
+		authz:      authz,
 	}
+}
+
+func (h *AdminHandler) canReference(c *gin.Context, resource string) bool {
+	// API 令牌的路由授权独立于管理员角色，不能借角色扩大令牌的可见范围。
+	if c.GetUint("admin_api_token_id") != 0 {
+		return false
+	}
+	if ginutil.IsSuperAdmin(c) {
+		return true
+	}
+	adminID := c.GetUint("admin_id")
+	if adminID == 0 || h.authz == nil {
+		return false
+	}
+	allowed, err := h.authz.EnforceAdmin(adminID, resource, "GET")
+	return err == nil && allowed
+}
+
+type adminOrderChild struct {
+	orderdomain.Order
+	DirectClosure *misequote.Closure `json:"direct_closure,omitempty"`
+}
+
+func adminOrderChildren(children []orderdomain.Order) []adminOrderChild {
+	items := make([]adminOrderChild, 0, len(children))
+	for _, child := range children {
+		items = append(items, adminOrderChild{Order: child, DirectClosure: child.DirectClosure()})
+	}
+	return items
 }
 
 // AdminOrderListItem 管理端订单列表返回
 type AdminOrderListItem struct {
 	orderdomain.Order
-	UserEmail       string `json:"user_email,omitempty"`
-	UserDisplayName string `json:"user_display_name,omitempty"`
+	DirectClosure   *misequote.Closure `json:"direct_closure,omitempty"`
+	Children        []adminOrderChild  `json:"children,omitempty"`
+	UserEmail       string             `json:"user_email,omitempty"`
+	UserDisplayName string             `json:"user_display_name,omitempty"`
 }
 
 // AdminOrderPaymentItem 管理端订单详情中的支付项
 type AdminOrderPaymentItem struct {
 	paymentdomain.Payment
+	AlipayTradeNo      string `json:"alipay_trade_no,omitempty"`
 	ChannelName        string `json:"channel_name"`
 	DisplayChannelType string `json:"display_channel_type,omitempty"`
 }
@@ -135,6 +178,8 @@ type AdminOrderPaymentItem struct {
 // AdminOrderDetail 管理端订单详情返回
 type AdminOrderDetail struct {
 	orderdomain.Order
+	DirectClosure   *misequote.Closure      `json:"direct_closure,omitempty"`
+	Children        []adminOrderChild       `json:"children,omitempty"`
 	UserEmail       string                  `json:"user_email,omitempty"`
 	UserDisplayName string                  `json:"user_display_name,omitempty"`
 	CouponCode      string                  `json:"coupon_code,omitempty"`
@@ -167,18 +212,20 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 	sortOrder := strings.TrimSpace(c.Query("sort_order"))
 
 	orders, total, err := h.orders.ListOrdersForAdmin(OrderListFilter{
-		Page:           page,
-		PageSize:       pageSize,
-		UserID:         userID,
-		UserKeyword:    userKeyword,
-		Status:         status,
-		OrderNo:        orderNo,
-		GuestEmail:     guestEmail,
-		ProductKeyword: productKeyword,
-		CreatedFrom:    createdFrom,
-		CreatedTo:      createdTo,
-		SortBy:         sortBy,
-		SortOrder:      sortOrder,
+		Page:                page,
+		PageSize:            pageSize,
+		UserID:              userID,
+		UserKeyword:         userKeyword,
+		Status:              status,
+		OrderNo:             orderNo,
+		IncludePaymentRefs:  orderNo != "" && h.canReference(c, "/admin/payments"),
+		IncludeUpstreamRefs: orderNo != "" && h.canReference(c, "/admin/procurement-orders"),
+		GuestEmail:          guestEmail,
+		ProductKeyword:      productKeyword,
+		CreatedFrom:         createdFrom,
+		CreatedTo:           createdTo,
+		SortBy:              sortBy,
+		SortOrder:           sortOrder,
 	})
 	if err != nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.order_fetch_failed", err)
@@ -219,6 +266,8 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 		}
 		items = append(items, AdminOrderListItem{
 			Order:           order,
+			DirectClosure:   order.DirectClosure(),
+			Children:        adminOrderChildren(order.Children),
 			UserEmail:       email,
 			UserDisplayName: displayName,
 		})
@@ -352,17 +401,26 @@ func (h *AdminHandler) AdminGetOrder(c *gin.Context) {
 		return
 	}
 	paymentItems := make([]AdminOrderPaymentItem, 0, len(payments))
+	canReadReferences := h.canReference(c, "/admin/payments")
 	for _, payment := range payments {
+		channelType := paymentDisplayChannelType(payment)
+		payment.ProviderPayload, payment.PayURL, payment.QRCode = nil, "", ""
+		if !canReadReferences {
+			payment.GatewayOrderNo, payment.ProviderRef, payment.AlipayTradeNo = "", "", ""
+		}
 		paymentItems = append(paymentItems, AdminOrderPaymentItem{
 			Payment:            payment,
+			AlipayTradeNo:      payment.AlipayTradeNo,
 			ChannelName:        channelNameMap[payment.ChannelID],
-			DisplayChannelType: paymentDisplayChannelType(payment),
+			DisplayChannelType: channelType,
 		})
 	}
 
 	order.TruncateFulfillmentPayload()
 	response.Success(c, AdminOrderDetail{
 		Order:           *order,
+		DirectClosure:   order.DirectClosure(),
+		Children:        adminOrderChildren(order.Children),
 		UserEmail:       email,
 		UserDisplayName: displayName,
 		CouponCode:      couponCode,

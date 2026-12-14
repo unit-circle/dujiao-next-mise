@@ -9,6 +9,7 @@ import (
 
 	"github.com/dujiao-next/internal/config"
 	"github.com/dujiao-next/internal/constants"
+	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 
 	settingscontract "github.com/dujiao-next/internal/modules/settings/contract"
@@ -91,12 +92,18 @@ func (s *Service) GetConfig(defaults map[string]interface{}) (map[string]interfa
 	if err != nil {
 		return nil, err
 	}
-	if value == nil {
-		return data, nil
-	}
-
 	for k, v := range value {
 		data[k] = v
+	}
+	copy, err := s.GetByKey(settingsstorefront.DirectCheckoutCopyKey)
+	if err != nil {
+		return nil, err
+	}
+	// Publish only the separately validated copy setting, never an arbitrary
+	// site_config override with the same name.
+	delete(data, settingsstorefront.DirectCheckoutCopyKey)
+	if copy != nil && settingsstorefront.ValidateDirectCheckoutCopy(copy) == nil {
+		data[settingsstorefront.DirectCheckoutCopyKey] = copy
 	}
 	return data, nil
 }

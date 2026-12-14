@@ -25,7 +25,12 @@ func (h *DirectQuoteHandler) Describe(c *gin.Context) {
 		response.Success(c, gin.H{"available": false})
 		return
 	}
-	response.Success(c, gin.H{"available": true, "sku": t.SKU, "fields": t.Fields})
+	fields, ok := publicFields(t.Fields)
+	if !ok {
+		response.Success(c, gin.H{"available": false})
+		return
+	}
+	response.Success(c, gin.H{"available": true, "fields": fields})
 }
 func (h *DirectQuoteHandler) Create(c *gin.Context) {
 	uid, ok := ginutil.GetUserID(c)
@@ -49,7 +54,7 @@ func (h *DirectQuoteHandler) Create(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, r)
+	response.Success(c, publicQuote(r))
 }
 func (h *DirectQuoteHandler) Status(c *gin.Context) {
 	uid, ok := ginutil.GetUserID(c)
@@ -66,7 +71,7 @@ func (h *DirectQuoteHandler) Status(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, r)
+	response.Success(c, publicQuote(r))
 }
 func (h *DirectQuoteHandler) Order(c *gin.Context) {
 	uid, ok := ginutil.GetUserID(c)
@@ -101,7 +106,7 @@ func (h *DirectQuoteHandler) Delivery(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, result)
+	response.Success(c, publicDelivery(result))
 }
 func (h *DirectQuoteHandler) UpdateInput(c *gin.Context) {
 	uid, ok := ginutil.GetUserID(c)
@@ -128,5 +133,5 @@ func (h *DirectQuoteHandler) UpdateInput(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	response.Success(c, result)
+	response.Success(c, publicDelivery(result))
 }

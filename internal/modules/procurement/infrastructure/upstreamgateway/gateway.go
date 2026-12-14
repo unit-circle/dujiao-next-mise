@@ -131,7 +131,8 @@ func mapSupplierRefund(d *upstream.SupplierRefundDetail) *procurementcontract.Su
 	if d == nil {
 		return nil
 	}
-	return &procurementcontract.SupplierRefundOrder{OrderID: d.OrderID, OrderNo: d.OrderNo,
+	return &procurementcontract.SupplierRefundOrder{QuoteID: d.QuoteID, SKU: d.SKU, TotalMinor: d.TotalMinor,
+		Currency: d.Currency, Quantity: d.Quantity, ClosureReason: d.ClosureReason, OrderID: d.OrderID, OrderNo: d.OrderNo,
 		State: d.State, OrderStatus: d.OrderStatus, FulfillmentMode: d.FulfillmentMode, External: d.External,
 		RefundUntil: d.RefundUntil, RefundClosedAt: d.RefundClosedAt}
 }

@@ -16,6 +16,8 @@ import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/compon
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { confirmAction } from '@/utils/confirm'
 import { notifyError, notifySuccess } from '@/utils/notify'
+import OrderReference from './components/OrderReference.vue'
+import DirectClosureNotice from './components/DirectClosureNotice.vue'
 
 interface LocalOrderItem {
   title: Record<string, string>
@@ -608,14 +610,15 @@ onMounted(() => {
           <div class="mt-3 grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs md:grid-cols-4 lg:grid-cols-6">
             <div>
               <span class="text-muted-foreground">{{ t('procurement.columns.localOrderNo') }}</span>
-              <div class="mt-0.5 break-all font-mono text-foreground">{{ order.local_order_no || '-' }}</div>
+              <OrderReference :number="order.local_order_no" />
               <div v-if="order.parent_order_no" class="mt-0.5 text-[10px] text-muted-foreground">
-                {{ t('procurement.columns.parentOrderNo') }}: <span class="font-mono">{{ order.parent_order_no }}</span>
+                {{ t('procurement.columns.parentOrderNo') }}
+                <OrderReference :number="order.parent_order_no" />
               </div>
             </div>
             <div>
               <span class="text-muted-foreground">{{ t('procurement.columns.upstreamOrderNo') }}</span>
-              <div class="mt-0.5 break-all font-mono text-foreground">{{ order.upstream_order_no || '-' }}</div>
+              <OrderReference :number="order.upstream_order_no" :connection="order.connection" />
             </div>
             <div>
               <span class="text-muted-foreground">{{ t('procurement.columns.localSellAmount') }}</span>
@@ -642,8 +645,9 @@ onMounted(() => {
           </div>
 
           <!-- Error message -->
+          <DirectClosureNotice :closure="order.direct_closure" />
           <div
-            v-if="order.error_message"
+            v-if="order.error_message && !order.direct_closure"
             class="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2"
           >
             <svg class="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -691,7 +695,8 @@ onMounted(() => {
             </svg>
             <div>
               <div class="text-sm font-semibold">{{ t('procurement.status.' + detailOrder.status) }}</div>
-              <div v-if="detailOrder.error_message" class="mt-0.5 text-xs opacity-80">{{ detailOrder.error_message }}</div>
+              <DirectClosureNotice :closure="detailOrder.direct_closure" />
+              <div v-if="detailOrder.error_message && !detailOrder.direct_closure" class="mt-0.5 text-xs opacity-80">{{ detailOrder.error_message }}</div>
             </div>
           </div>
 
@@ -703,14 +708,15 @@ onMounted(() => {
             <div class="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 md:grid-cols-3">
               <div>
                 <div class="text-xs text-muted-foreground">{{ t('procurement.columns.localOrderNo') }}</div>
-                <div class="mt-1 break-all text-sm font-mono font-medium">{{ detailOrder.local_order_no || '-' }}</div>
+                <OrderReference class="mt-1 text-sm" :number="detailOrder.local_order_no" />
                 <div v-if="detailOrder.parent_order_no" class="mt-1 text-xs text-muted-foreground">
-                  {{ t('procurement.columns.parentOrderNo') }}: <span class="font-mono">{{ detailOrder.parent_order_no }}</span>
+                  {{ t('procurement.columns.parentOrderNo') }}
+                  <OrderReference :number="detailOrder.parent_order_no" />
                 </div>
               </div>
               <div>
                 <div class="text-xs text-muted-foreground">{{ t('procurement.columns.upstreamOrderNo') }}</div>
-                <div class="mt-1 break-all text-sm font-mono font-medium">{{ detailOrder.upstream_order_no || '-' }}</div>
+                <OrderReference class="mt-1 text-sm" :number="detailOrder.upstream_order_no" :connection="detailOrder.connection" />
               </div>
               <div>
                 <div class="text-xs text-muted-foreground">{{ t('procurement.columns.connection') }}</div>

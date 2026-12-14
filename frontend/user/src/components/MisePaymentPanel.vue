@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { CheckCircle2, ExternalLink } from 'lucide-vue-next'
 import { usePayment } from '../composables/usePayment'
 import PaymentChannelSelector from './payment/PaymentChannelSelector.vue'
+import DirectClosureNotice from './DirectClosureNotice.vue'
+import { useDirectClosureRefresh } from '../composables/useDirectClosureRefresh'
 
 const emit = defineEmits<{ (e: 'summary', summary: any): void }>()
 const { t } = useI18n()
@@ -21,7 +23,8 @@ const {
   handleCopyWalletAddress, handleOpenPayLink, restoreCachedPayment, handleChangePaymentMethod,
   handlePayment, handleRefresh,
 } = usePayment({ inline: true })
-const paid = computed(() => ['paid', 'fulfilling', 'partially_delivered', 'delivered', 'completed'].includes(String(order.value?.status || '')))
+useDirectClosureRefresh(order)
+const paid = computed(() => !order.value?.direct_closure && ['paid', 'fulfilling', 'partially_delivered', 'delivered', 'completed'].includes(String(order.value?.status || '')))
 const orderLink = computed(() => `/orders/${encodeURIComponent(String(order.value?.order_no || ''))}`)
 watch(() => ({
   order: order.value,
@@ -47,6 +50,10 @@ watch(() => ({
     <div v-else-if="!order" class="mise-payment-message" role="alert">
       <p>{{ t('payment.orderNotFound') }}</p>
       <button type="button" class="mise-payment-secondary" @click="handleRefresh">{{ t('payment.refreshStatus') }}</button>
+    </div>
+    <div v-else-if="order.direct_closure" class="mise-payment-message">
+      <DirectClosureNotice :closure="order.direct_closure" />
+      <RouterLink class="mise-payment-secondary" :to="orderLink">{{ t('mise.viewOrder') }}</RouterLink>
     </div>
     <div v-else-if="paid" class="mise-payment-complete" role="status">
       <CheckCircle2 :size="38" />

@@ -154,9 +154,17 @@ export interface AdminFulfillment {
   delivery_data?: Record<string, unknown>
 }
 
+export interface AdminDirectClosure {
+  reason: 'ineligible' | 'undelivered'
+  refund_status: 'pending' | 'credited' | 'review'
+  amount: string
+  currency: string
+}
+
 export interface AdminOrder {
   id: number
   order_no: string
+  direct_closure?: AdminDirectClosure
   parent_id?: number
   user_id: number
   guest_email?: string
@@ -516,6 +524,8 @@ export interface AdminPayment {
   recharge_user_id?: number
   recharge_status?: string
   provider_ref?: string
+  gateway_order_no?: string
+  alipay_trade_no?: string
   pay_url?: string
   qr_code?: string
   provider_payload?: Record<string, unknown>
@@ -635,7 +645,9 @@ export interface AdminProcurementOrder {
   connection_id: number
   local_order_id: number
   local_order_no: string
+  parent_order_no?: string
   upstream_order_no?: string
+  direct_closure?: AdminDirectClosure
   status: string
   upstream_amount: number
   upstream_currency: string
@@ -650,7 +662,7 @@ export interface AdminProcurementOrder {
   created_at: string
   updated_at: string
   connection_name?: string
-  connection?: { id: number; name: string; type?: string; base_url?: string }
+  connection?: { id: number; name: string; type?: string; base_url?: string; protocol?: string }
   upstream_refund_records?: Array<Record<string, unknown>>
   upstream_refunded_amount?: string
   upstream_exchange_rate?: string | number

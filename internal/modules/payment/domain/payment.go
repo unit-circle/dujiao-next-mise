@@ -24,6 +24,7 @@ type Payment struct {
 	Status                string       `gorm:"index;not null" json:"status"`                                     // 支付状态
 	ExceptionCode         string       `gorm:"type:varchar(64);index" json:"exception_code,omitempty"`           // 迟到/重复成功等需人工关注的异常
 	ProviderRef           string       `gorm:"index" json:"provider_ref"`                                        // 第三方流水号
+	AlipayTradeNo         string       `gorm:"size:64;not null;default:'';index" json:"-"`                       // 验签成功的支付宝原始交易号，仅管理端显式展示
 	GatewayOrderNo        string       `gorm:"index;size:64" json:"gateway_order_no"`                            // 网关侧订单号
 	ProviderPayload       jsonmap.JSON `gorm:"type:json" json:"provider_payload"`                                // 第三方回调数据
 	PayURL                string       `gorm:"type:text" json:"pay_url"`                                         // 跳转链接

@@ -43,7 +43,7 @@
       />
 
       <div v-else class="space-y-5">
-        <MiseDeliveryStatus :order-no="order.order_no" />
+        <MiseDeliveryStatus v-if="!order.direct_closure" :order-no="order.order_no" />
         <SmsOrderAccess :order="order" />
         <OrderAfterSaleAccess :order="order" />
         <!-- 订单总览头卡 -->
@@ -65,8 +65,8 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5">
-              <Badge :variant="statusVariant(order.status)" size="sm">
-                {{ statusLabel(order.status) }}
+              <Badge :variant="statusVariant(orderDisplayStatus(order))" size="sm">
+                {{ statusLabel(orderDisplayStatus(order)) }}
               </Badge>
               <Button
                 v-if="order.status === 'pending_payment'"
@@ -121,6 +121,7 @@
 </template>
 
 <script setup lang="ts">
+import { orderDisplayStatus } from '@/utils/status'
 import SmsOrderAccess from "@/components/SmsOrderAccess.vue"
 import OrderAfterSaleAccess from "@/components/OrderAfterSaleAccess.vue"
 import MiseDeliveryStatus from "@/components/MiseDeliveryStatus.vue"

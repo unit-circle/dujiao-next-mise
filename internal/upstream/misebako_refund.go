@@ -18,14 +18,16 @@ type SupplierRefundAdapter interface {
 }
 
 type SupplierRefundDetail struct {
-	OrderID         uint
-	OrderNo         string
-	State           string
-	OrderStatus     string
-	FulfillmentMode string
-	External        bool
-	RefundUntil     *time.Time
-	RefundClosedAt  *time.Time
+	QuoteID, SKU, TotalMinor, Currency, ClosureReason string
+	Quantity                                          int
+	OrderID                                           uint
+	OrderNo                                           string
+	State                                             string
+	OrderStatus                                       string
+	FulfillmentMode                                   string
+	External                                          bool
+	RefundUntil                                       *time.Time
+	RefundClosedAt                                    *time.Time
 }
 
 func (m *MisebakoAdapter) GetSupplierRefund(ctx context.Context, id uint) (*SupplierRefundDetail, error) {
@@ -70,7 +72,14 @@ func (m *MisebakoAdapter) supplierRefund(ctx context.Context, id uint, requestKe
 	default:
 		return nil, errors.New("unknown Misebako refund state")
 	}
-	return &SupplierRefundDetail{OrderID: id, OrderNo: reference, State: order.RefundState,
+	// Never propagate provider text, which may contain account information.
+	reason := "undelivered"
+	switch strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(order.Reason), "."))) {
+	case "this account is not eligible for this product", "account_not_eligible", "account_ineligible", "supplier_account_ineligible":
+		reason = "ineligible"
+	}
+	return &SupplierRefundDetail{QuoteID: order.QuoteID, SKU: order.SKUID, TotalMinor: order.Total,
+		Currency: order.Currency, Quantity: order.Quantity, ClosureReason: reason, OrderID: id, OrderNo: reference, State: order.RefundState,
 		OrderStatus: order.Status, FulfillmentMode: order.FulfillmentMode, External: order.External,
 		RefundUntil: order.RefundUntil, RefundClosedAt: order.RefundClosedAt}, nil
 }

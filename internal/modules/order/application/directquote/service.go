@@ -18,14 +18,15 @@ import (
 var ErrDirectQuote = errors.New("direct quote unavailable or expired")
 
 type DirectQuoteService struct {
-	teams   teamcontract.PurchaseAccess
-	gateway ordercontract.DirectQuoteGateway
-	orders  ordercontract.DirectOrderCreator
-	secret  []byte
+	teams              teamcontract.PurchaseAccess
+	gateway            ordercontract.DirectQuoteGateway
+	orders             ordercontract.DirectOrderCreator
+	secret             []byte
+	legacyIssuedBefore time.Time
 }
 
 func NewDirectQuoteService(gateway ordercontract.DirectQuoteGateway, orders ordercontract.DirectOrderCreator, secret string) *DirectQuoteService {
-	return &DirectQuoteService{gateway: gateway, orders: orders, secret: []byte(secret)}
+	return &DirectQuoteService{gateway: gateway, orders: orders, secret: []byte(secret), legacyIssuedBefore: time.Now()}
 }
 
 type directClaims struct {
@@ -94,14 +95,18 @@ func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input orde
 	if err != nil {
 		return nil, err
 	}
-	if limit := time.Now().Add(15 * time.Minute); expires.After(limit) {
+	if limit := time.Now().Add(ticketTTL); expires.After(limit) {
 		expires = limit
 	}
 	// Tickets contain only IDs, pricing and validated credit counts, never
 	// credentials or other customer input.
 	target.Fields = nil
 	claims := directClaims{AccountTeamID: input.AccountTeamID, UserID: userID, Target: target, RequestID: id, RegisteredClaims: jwt.RegisteredClaims{Issuer: "dujiao-mise-direct", Audience: jwt.ClaimStrings{"direct-quote"}, ExpiresAt: jwt.NewNumericDate(expires), IssuedAt: jwt.NewNumericDate(time.Now())}}
-	ticket, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
+	if err != nil {
+		return nil, err
+	}
+	ticket, err := s.sealTicket(signed)
 	if err != nil {
 		return nil, err
 	}
@@ -164,9 +169,25 @@ func (s *DirectQuoteService) read(ctx context.Context, userID uint, ticket strin
 	if userID == 0 || len(ticket) > 16384 || len(s.secret) < 32 {
 		return nil, nil, ErrDirectQuote
 	}
+	legacy := !strings.HasPrefix(ticket, ticketPrefix)
+	if legacy {
+		if time.Now().After(s.legacyIssuedBefore.Add(ticketTTL)) {
+			return nil, nil, ErrDirectQuote
+		}
+	} else {
+		signed, err := s.openTicket(ticket)
+		if err != nil {
+			return nil, nil, ErrDirectQuote
+		}
+		ticket = signed
+	}
 	var claims directClaims
 	t, err := jwt.ParseWithClaims(ticket, &claims, func(*jwt.Token) (any, error) { return s.secret, nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("dujiao-mise-direct"), jwt.WithAudience("direct-quote"), jwt.WithExpirationRequired())
 	if err != nil || !t.Valid || claims.UserID != userID {
+		return nil, nil, ErrDirectQuote
+	}
+	// Accept a signed pre-upgrade quote only for its original lifetime.
+	if legacy && (claims.IssuedAt == nil || claims.IssuedAt.After(s.legacyIssuedBefore) || claims.ExpiresAt.After(claims.IssuedAt.Add(ticketTTL))) {
 		return nil, nil, ErrDirectQuote
 	}
 	result, err := s.gateway.Read(ctx, claims.Target, claims.RequestID)

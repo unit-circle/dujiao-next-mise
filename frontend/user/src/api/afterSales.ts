@@ -4,7 +4,7 @@ export interface AfterSaleCase {
   id: number
   order_id: number
   order_no: string
-  kind: 'sms' | 'supplier' | 'unsupported'
+  kind: 'sms' | 'product' | 'unsupported'
   status: string
   requested_amount: string
   approved_amount: string
@@ -12,20 +12,16 @@ export interface AfterSaleCase {
   uses: number
   total_uses: number
   reason: string
-  admin_note: string
-  upstream_status: string
   created_at: string
   updated_at: string
   cash_status: 'none' | 'frozen' | 'paid' | 'canceled'
   cash_amount: string
   cash_channel: string
-  cash_recipient: string
-  payout_reference: string
 }
 export interface AfterSaleEligibility {
   order_id: number
   order_no: string
-  kind: 'sms' | 'supplier' | 'unsupported'
+  kind: 'sms' | 'product' | 'unsupported'
   eligible: boolean
   reason: string
   deadline?: string | null

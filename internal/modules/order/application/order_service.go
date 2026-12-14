@@ -955,7 +955,7 @@ func (s *OrderService) buildMiseOrder(input orderCreateParams) (*orderBuildResul
 		return nil, ErrProductPriceInvalid
 	}
 	now := time.Now()
-	item := orderdomain.OrderItem{ProductID: p.ID, SKUID: sku.ID, TitleJSON: jsonmap.JSON{"zh-CN": b.Quote.Title}, SKUSnapshotJSON: jsonmap.JSON{"sku_id": sku.ID, "sku_code": b.Quote.SKU, "spec_values": sku.SpecValuesJSON}, Quantity: 1, OriginalUnitPrice: money.FromDecimal(price), UnitPrice: money.FromDecimal(price), CostPrice: money.FromDecimal(cost), OriginalTotalPrice: money.FromDecimal(price), TotalPrice: money.FromDecimal(price), FulfillmentType: constants.FulfillmentTypeUpstream, CreatedAt: now, UpdatedAt: now}
+	item := orderdomain.OrderItem{ProductID: p.ID, SKUID: sku.ID, TitleJSON: p.TitleJSON, SKUSnapshotJSON: jsonmap.JSON{"sku_id": sku.ID, "sku_code": b.Quote.SKU, "spec_values": sku.SpecValuesJSON}, Quantity: 1, OriginalUnitPrice: money.FromDecimal(price), UnitPrice: money.FromDecimal(price), CostPrice: money.FromDecimal(cost), OriginalTotalPrice: money.FromDecimal(price), TotalPrice: money.FromDecimal(price), FulfillmentType: constants.FulfillmentTypeUpstream, CreatedAt: now, UpdatedAt: now}
 	if b.Quote.CodexCredits > 0 {
 		item.SKUSnapshotJSON[misequote.CodexCreditsInput] = b.Quote.CodexCredits
 	}

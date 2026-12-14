@@ -1,6 +1,7 @@
 package container
 
 import (
+	"errors"
 	catalogmappingbootstrap "github.com/dujiao-next/internal/bootstrap/catalogmapping"
 	telegrambroadcast "github.com/dujiao-next/internal/bootstrap/telegrambroadcast"
 	"github.com/dujiao-next/internal/logger"
@@ -21,6 +22,7 @@ import (
 	notificationapp "github.com/dujiao-next/internal/modules/notification/application"
 	notificationasyncqueue "github.com/dujiao-next/internal/modules/notification/infrastructure/asyncqueue"
 	notificationfeishu "github.com/dujiao-next/internal/modules/notification/infrastructure/feishu"
+	orderrefund "github.com/dujiao-next/internal/modules/order/application/refund"
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
 	paymentqueue "github.com/dujiao-next/internal/modules/payment/infrastructure/queueadapter"
 	procurementapp "github.com/dujiao-next/internal/modules/procurement/application"
@@ -121,6 +123,8 @@ func (c *Container) initIntegrationServices() {
 	directOrders, _ := c.SiteConnectionRepo.(procurementcontract.DirectOrderReader)
 	c.ProcurementOrderService = procurementapp.NewService(procurementapp.Options{
 		DirectOrders:       directOrders,
+		RefundDirect:       c.OrderRefundService.RefundReleasedDirectOrder,
+		NeedsReview:        func(err error) bool { return errors.Is(err, orderrefund.ErrDirectRefundReview) },
 		Repository:         c.ProcurementOrderRepo,
 		Orders:             procurementorder.New(c.OrderStore),
 		ProductMappings:    procurementmapping.NewProducts(c.ProductMappingRepo),

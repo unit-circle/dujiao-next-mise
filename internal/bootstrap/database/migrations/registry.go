@@ -5,6 +5,7 @@ import (
 	accountteamdomain "github.com/dujiao-next/internal/modules/accountteam/domain"
 	afterdomain "github.com/dujiao-next/internal/modules/aftersales/domain"
 	smsreceivedomain "github.com/dujiao-next/internal/modules/smsreceive/domain"
+	fundingdomain "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
 	guestcashdomain "github.com/dujiao-next/internal/modules/wallet/guestcash/domain"
 	walletwithdrawdomain "github.com/dujiao-next/internal/modules/wallet/withdrawal/domain"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
@@ -117,6 +118,9 @@ func AutoMigrate() error {
 		&apicredentialdomain.ApiCredential{},
 		&siteconnectiondomain.Connection{},
 		&siteconnectiondomain.ExternalRef{},
+		&fundingdomain.FundingPolicy{},
+		&fundingdomain.FundingOrder{},
+		&fundingdomain.BitgetWithdrawal{},
 		&mappingdomain.Mapping{},
 		&mappingdomain.SKUMapping{},
 		&procurementdomain.Order{},

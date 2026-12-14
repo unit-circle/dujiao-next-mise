@@ -156,7 +156,7 @@ func (g directGateway) Read(ctx context.Context, t ordercontract.DirectTarget, i
 	return a.ReadDirectQuoteRequest(ctx, id)
 }
 func (g directGateway) Bind(t ordercontract.DirectTarget, userID uint, q misequote.Quote) (misequote.Binding, error) {
-	b := misequote.Binding{Quote: q, UserID: userID, ProductID: t.ProductID, SKUID: t.SKUID, Retail: t.Retail}
+	b := misequote.Binding{AutoRefundOnRelease: true, Quote: q, UserID: userID, ProductID: t.ProductID, SKUID: t.SKUID, Retail: t.Retail}
 	if q.ConnectionID != t.ConnectionID || q.SKU != t.SKU || q.CodexCredits != t.CodexCredits || !misequote.ValidateCodexSelection(q.SKU, q.CodexCredits) {
 		return b, orderapp.ErrDirectQuote
 	}

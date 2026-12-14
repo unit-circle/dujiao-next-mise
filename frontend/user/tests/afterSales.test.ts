@@ -21,7 +21,7 @@ test('refund actions require matching server eligibility, ignore unknown states 
   assert.equal(canRequestRefund({ ...eligible, eligible: false, request: { status: 'refunded' } }, 'child'), false)
   assert.equal(canRequestRefund(eligible, 'child', true), false)
   assert.equal(afterSaleStatus('network_timeout'), 'unknown')
-  assert.equal(afterSaleStatus('upstream_pending'), 'upstream_pending')
+  assert.equal(afterSaleStatus('confirming'), 'confirming')
 })
 test('only dedicated SMS markers affect product image, policy and capacity; no commerce fields mutate', () => {
   const ordinary = { id: 1, price_amount: '120.00', manual_stock_total: 15, wholesale_prices: [{ quantity: 3, price: '117.00' }], skus: [{ spec_values: { region: 'US' } }] }

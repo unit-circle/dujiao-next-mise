@@ -38,6 +38,9 @@ type PaymentCallbackInput struct {
 	// 普通调用方无法开启该兼容分支。
 	verifiedLegacyDujiaoPayCurrency string
 
+	// 仅由支付宝或易支付验签入口赋值，不从合并后的 ProviderPayload 回填。
+	verifiedAlipayTradeNo string
+
 	// manualConfirm 只能由后台"人工确认支付"入口设置，表示管理员已在支付渠道侧核实到账。
 	// 它允许把仍未支付（待支付或已被超时取消）的订单恢复为已支付并继续履约，
 	// 同时保留金额/币种校验，且欠付时直接拒绝而不是悄悄转入余额。
@@ -365,6 +368,9 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 		}
 
 		lockedPayment.Status = status
+		if status == constants.PaymentStatusSuccess && !input.manualConfirm && lockedPayment.AlipayTradeNo == "" {
+			lockedPayment.AlipayTradeNo = input.verifiedAlipayTradeNo
+		}
 		lockedPayment.CallbackAt = &now
 		lockedPayment.UpdatedAt = now
 		if input.ProviderRef != "" {
