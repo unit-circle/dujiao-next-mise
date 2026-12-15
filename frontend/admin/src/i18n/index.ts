@@ -1,3 +1,4 @@
+import { walletCustomerMessages } from './walletCustomers'
 import { checkoutCopyMessages } from './checkoutCopy'
 import { fundingMessages } from './upstreamFunding'
 import { afterSalesMessages } from './afterSales'
@@ -9,6 +10,7 @@ const messages = {
     checkoutCopy: checkoutCopyMessages['zh-CN'],
     funding: fundingMessages['zh-CN'],
     smsReceive: smsReceiveMessages['zh-CN'],
+    walletCustomers: walletCustomerMessages['zh-CN'],
     afterSales: afterSalesMessages['zh-CN'],
     // wallet-console-start
     walletWithdraw: {
@@ -2766,6 +2768,8 @@ const messages = {
             withdraw_freeze: "提现冻结",
             recharge: '余额充值',
             order_pay: '订单支付',
+            sms_pay: '接码付款',
+            sms_refund: '接码退款',
             order_refund: '订单退款',
             gift_card_redeem: '礼品卡兑换',
             admin_adjust: '管理员调账',
@@ -4860,6 +4864,7 @@ const messages = {
     checkoutCopy: checkoutCopyMessages['zh-TW'],
     funding: fundingMessages['zh-TW'],
     smsReceive: smsReceiveMessages['zh-TW'],
+    walletCustomers: walletCustomerMessages['zh-TW'],
     afterSales: afterSalesMessages['zh-TW'],
     // wallet-console-start
     walletWithdraw: {
@@ -7617,6 +7622,8 @@ const messages = {
             withdraw_freeze: "提現凍結",
             recharge: '餘額儲值',
             order_pay: '訂單支付',
+            sms_pay: '接碼付款',
+            sms_refund: '接碼退款',
             order_refund: '訂單退款',
             gift_card_redeem: '禮品卡兌換',
             admin_adjust: '管理員調帳',
@@ -9711,6 +9718,7 @@ const messages = {
     checkoutCopy: checkoutCopyMessages['en-US'],
     funding: fundingMessages['en-US'],
     smsReceive: smsReceiveMessages['en-US'],
+    walletCustomers: walletCustomerMessages['en-US'],
     afterSales: afterSalesMessages['en-US'],
     // wallet-console-start
     walletWithdraw: {
@@ -12468,6 +12476,8 @@ const messages = {
             withdraw_freeze: "Withdrawal reservation",
             recharge: 'Top-up',
             order_pay: 'Order payment',
+            sms_pay: 'SMS purchase',
+            sms_refund: 'SMS refund',
             order_refund: 'Order refund',
             gift_card_redeem: 'Gift card redeem',
             admin_adjust: 'Admin adjustment',

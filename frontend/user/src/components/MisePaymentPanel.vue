@@ -7,6 +7,7 @@ import PaymentChannelSelector from './payment/PaymentChannelSelector.vue'
 import DirectClosureNotice from './DirectClosureNotice.vue'
 import { useDirectClosureRefresh } from '../composables/useDirectClosureRefresh'
 
+const props = defineProps<{ preferredChannelType?: string; orderNo?: string }>()
 const emit = defineEmits<{ (e: 'summary', summary: any): void }>()
 const { t } = useI18n()
 const {
@@ -22,7 +23,7 @@ const {
   statusLabel, formatMoney, hasDiscountAmount, formatDiscountMoney, handleCopyPayLink,
   handleCopyWalletAddress, handleOpenPayLink, restoreCachedPayment, handleChangePaymentMethod,
   handlePayment, handleRefresh,
-} = usePayment({ inline: true })
+} = usePayment({ inline: true, preferredChannelType: props.preferredChannelType, orderNo: props.orderNo })
 useDirectClosureRefresh(order)
 const paid = computed(() => !order.value?.direct_closure && ['paid', 'fulfilling', 'partially_delivered', 'delivered', 'completed'].includes(String(order.value?.status || '')))
 const orderLink = computed(() => `/orders/${encodeURIComponent(String(order.value?.order_no || ''))}`)

@@ -32,7 +32,7 @@ import { loadGuestOrderAuth, saveGuestOrderAuth } from '../utils/guestOrderAuth'
  * 支付页共享逻辑（classic + vault 双模板共用）。
  * 完整保留原 views/Payment.vue 的行为，仅抽离为 composable。
  */
-export function usePayment(presentation: { inline?: boolean } = {}) {
+export function usePayment(presentation: { inline?: boolean; preferredChannelType?: string; orderNo?: string } = {}) {
   let disposed = false
   const inlineDisposed = () => Boolean(presentation.inline && disposed)
   const route = useRoute()
@@ -122,6 +122,7 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
   const isRechargeReturn = computed(() => !presentation.inline && (rechargeBizType.value === 'recharge' || /^WR/i.test(rechargeNoQuery.value)))
   const isGuest = computed(() => !presentation.inline && readRouteQueryFlag('guest'))
   const orderNoQuery = computed(() => {
+    if (presentation.orderNo) return presentation.orderNo
     const orderNo = readRouteQueryValue('order_no')
     if (orderNo !== '') return orderNo
     return readRouteQueryValue('out_trade_no')
@@ -138,6 +139,7 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
   const filterChannelsByOrder = (list: any[]) => {
     if (!Array.isArray(list)) return []
     let filtered = list.filter((channel: any) => {
+      if (order.value?.service_kind === 'smspool' && !['alipay','wechat','wxpay'].includes(String(channel?.channel_type || '').toLowerCase())) return false
       const providerType = String(channel?.provider_type || '').toLowerCase()
       const channelType = String(channel?.channel_type || '').toLowerCase()
       if (providerType === 'epay') {
@@ -564,6 +566,10 @@ export function usePayment(presentation: { inline?: boolean } = {}) {
       if (inlineDisposed() || requestID !== orderPaymentChannelsRequestId.value) return
       const channels = response.data.data
       orderPaymentChannels.value = Array.isArray(channels) ? channels : []
+      if (!selectedChannelId.value && presentation.preferredChannelType) {
+        const preferred = orderPaymentChannels.value.find(ch => ch.channel_type === presentation.preferredChannelType || (presentation.preferredChannelType === 'wechat' && ch.channel_type === 'wxpay'))
+        if (preferred) selectedChannelId.value = Number(preferred.id)
+      }
       orderPaymentChannelsLoaded.value = true
     } catch {
       if (requestID !== orderPaymentChannelsRequestId.value) return

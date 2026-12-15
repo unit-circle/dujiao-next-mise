@@ -60,6 +60,11 @@ export interface SmsLease {
   created_at?: string
 }
 export const smsReceiveAdminAPI = {
+ poolOrders: (params: Record<string, unknown>) => api.get('/admin/sms-receive/numbers', { params }),
+	poolSettings: () => api.get('/admin/sms-receive/smspool/settings'),
+	savePoolSettings: (input: { enabled?: boolean; api_key?: string; exchange_rate: string; markup_cny: string }) => api.put('/admin/sms-receive/smspool/settings', input),
+	poolBalance: () => api.post('/admin/sms-receive/smspool/test', {}),
+	poolPrices: () => api.get('/admin/sms-receive/smspool/prices'),
   settings: () => api.get('/admin/sms-receive/settings'),
   saveSettings: (input: { enabled: boolean; api_key?: string; cost_per_use: string; clear_api_key?: boolean }) => api.put('/admin/sms-receive/settings', input),
   test: () => api.post('/admin/sms-receive/test', {}),

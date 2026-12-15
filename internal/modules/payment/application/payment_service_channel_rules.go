@@ -299,6 +299,10 @@ func validateOrderChannelEligibility(channel paymentdomain.PaymentChannel, order
 	if order == nil {
 		return ErrPaymentInvalid
 	}
+	if order.ServiceKind == "smspool" && channel.ChannelType != "alipay" && channel.ChannelType != "wechat" && channel.ChannelType != "wxpay" {
+		return ErrPaymentChannelNotAllowedForProduct
+	}
+
 	var user *userdomain.User
 	if order.UserID > 0 {
 		user = &userdomain.User{ID: order.UserID}

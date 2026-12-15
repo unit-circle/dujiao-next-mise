@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, ArrowRight, Check, Clock3, Copy, Gift, History, LoaderCircle, MessageSquareText, Phone, RefreshCw, ShieldCheck, Ticket } from 'lucide-vue-next'
+import SmsPoolDelivery from '../components/SmsPoolDelivery.vue'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { smsReceiveAPI, type SmsAccount, type SmsLease, type SmsProduct } from '../api/smsReceive'
@@ -173,6 +174,8 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); clearInterval(clock); 
   <main class="sms-page">
     <div class="sms-container">
       <RouterLink to="/me" class="sms-back"><ArrowLeft :size="16" />{{ t('smsReceive.back') }}</RouterLink>
+      <SmsPoolDelivery :key="auth.token" />
+      <details :open="Boolean(route.query.order_id) || undefined" class="rounded-xl border p-4 mb-6"><summary class="cursor-pointer font-medium mb-4">{{ t('smsPool.legacy') }}</summary>
       <header class="sms-heading"><div><span class="sms-eyebrow"><MessageSquareText :size="16" />{{ t('smsReceive.eyebrow') }}</span><h1>{{ t('smsReceive.title') }}</h1><p>{{ t('smsReceive.subtitle') }}</p></div><Button variant="outline" :disabled="loading || Boolean(busy) || polling" @click="refresh"><RefreshCw :size="16" :class="{ 'animate-spin': loading }" />{{ t('smsReceive.refresh') }}</Button></header>
       <p v-if="error" role="alert" class="sms-error">{{ error }}</p><p v-if="notice" role="status" class="sms-notice">{{ notice }}</p>
       <div v-if="loading && !account" class="sms-card sms-loading"><LoaderCircle class="animate-spin" />{{ t('smsReceive.loading') }}</div>
@@ -200,6 +203,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); clearInterval(clock); 
         <aside class="sms-safety"><ShieldCheck :size="20" /><div><strong>{{ t('smsReceive.noticeTitle') }}</strong><p>{{ t('smsReceive.noticeBody') }}</p></div></aside>
       </template>
       <Button v-else-if="!loading" variant="outline" @click="refresh">{{ t('smsReceive.refresh') }}</Button>
+      </details>
     </div>
   </main>
 </template>

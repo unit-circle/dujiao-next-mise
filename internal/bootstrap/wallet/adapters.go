@@ -193,3 +193,7 @@ func (a walletTransportAdapter) RefundRecharge(input wallettransport.RechargeRef
 func (a walletTransportAdapter) ListRechargeRefunds(id uint) ([]walletdomain.Transaction, error) {
 	return a.wallets.ListRechargeRefunds(id)
 }
+
+func (a walletTransportAdapter) PositiveBalanceCustomers(page, size int) (*walletcontract.BalanceCustomers, error) {
+	return a.wallets.PositiveBalanceCustomers(page, size)
+}

@@ -41,7 +41,7 @@
             <TableCell class="px-4 tabular-nums text-sm text-foreground">
               {{ formatMoney(item.balance_after, item.currency) }}
             </TableCell>
-            <TableCell class="px-4 text-xs text-muted-foreground">{{ item.remark || '-' }}</TableCell>
+            <TableCell class="px-4 text-xs text-muted-foreground"><RouterLink v-if="item.service_order_id" :to="{ path: '/sms', query: { number_id: item.service_order_id } }" class="text-primary underline">{{ t('smsPool.delivery') }}</RouterLink><template v-else>{{ item.remark || '-' }}</template></TableCell>
           </TableRow>
         </TableBody>
       </Table>
@@ -79,6 +79,7 @@ defineProps<{
     amount: string
     currency: string
     balance_after: string
+    service_order_id?: string
     remark: string
   }>
   currentPage: number

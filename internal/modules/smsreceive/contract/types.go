@@ -13,6 +13,7 @@ var (
 	ErrNoUses        = errors.New("sms receive no available uses")
 	ErrUsed          = errors.New("sms receive code already used")
 	ErrExpired       = errors.New("sms receive code expired")
+	ErrQuoteExpired  = errors.New("sms number quote expired")
 	ErrBusy          = errors.New("sms receive operation pending")
 	ErrUpstream      = errors.New("sms receive upstream unavailable")
 	ErrConflict      = errors.New("sms receive conflict")

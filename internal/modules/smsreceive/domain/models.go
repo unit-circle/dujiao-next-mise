@@ -3,11 +3,15 @@ package domain
 import "time"
 
 type Settings struct {
-	ID              uint   `gorm:"primaryKey"`
-	Enabled         bool   `gorm:"not null"`
-	APIKeyEncrypted string `gorm:"type:text;not null" json:"-"`
-	CostPerUse      string `gorm:"type:varchar(40);not null"`
-	UpdatedAt       time.Time
+	ID                  uint   `gorm:"primaryKey"`
+	Enabled             bool   `gorm:"not null"`
+	APIKeyEncrypted     string `gorm:"type:text;not null" json:"-"`
+	CostPerUse          string `gorm:"type:varchar(40);not null"`
+	SMSPoolKeyEncrypted string `gorm:"type:text;not null;default:''" json:"-"`
+	SMSPoolExchangeRate string `gorm:"type:varchar(40);not null;default:''"`
+	SMSPoolMarkupCNY    string `gorm:"type:varchar(40);not null;default:''"`
+	SMSPoolEnabled      bool   `gorm:"not null;default:false"`
+	UpdatedAt           time.Time
 }
 
 func (Settings) TableName() string { return "sms_receive_settings" }
@@ -151,5 +155,5 @@ type Log struct {
 func (Log) TableName() string { return "sms_receive_logs" }
 
 func MigrationModels() []any {
-	return []any{&Settings{}, &Offer{}, &Account{}, &Grant{}, &Delivery{}, &Card{}, &Lease{}, &Operation{}, &Log{}, &Capacity{}, &Allocation{}, &RefundReservation{}, &RefundPart{}}
+	return []any{&Settings{}, &Offer{}, &Account{}, &Grant{}, &Delivery{}, &Card{}, &Lease{}, &Operation{}, &Log{}, &Capacity{}, &Allocation{}, &RefundReservation{}, &RefundPart{}, &NumberQuote{}, &NumberOrder{}}
 }

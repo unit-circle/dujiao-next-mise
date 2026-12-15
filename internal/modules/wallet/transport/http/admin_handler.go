@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
+	"github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/gin-gonic/gin"
@@ -559,4 +560,46 @@ func (h *AdminHandler) RefundRecharge(c *gin.Context) {
 		return
 	}
 	response.Success(c, nil)
+}
+
+func (h *AdminHandler) PositiveBalanceCustomers(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	r, ok := h.wallets.(contract.BalanceCustomerReader)
+	if !ok {
+		ginutil.RespondError(c, response.CodeInternal, "error.user_fetch_failed", nil)
+		return
+	}
+	p, n := ginutil.ParsePagination(c)
+	report, err := r.PositiveBalanceCustomers(p, n)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.user_fetch_failed", nil)
+		return
+	}
+	ids := []uint{}
+	for _, v := range report.Items {
+		ids = append(ids, v.UserID)
+	}
+	users, err := h.users.ListByIDs(ids)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.user_fetch_failed", nil)
+		return
+	}
+	for i := range report.Items {
+		for _, u := range users {
+			if u.ID == report.Items[i].UserID {
+				report.Items[i].Email = u.Email
+				report.Items[i].DisplayName = u.DisplayName
+				break
+			}
+		}
+	}
+	report.Currency = constants.SiteCurrencyDefault
+	if h.settings != nil {
+		report.Currency, err = h.settings.GetSiteCurrency(constants.SiteCurrencyDefault)
+		if err != nil {
+			ginutil.RespondError(c, response.CodeInternal, "error.user_fetch_failed", nil)
+			return
+		}
+	}
+	response.Success(c, report)
 }

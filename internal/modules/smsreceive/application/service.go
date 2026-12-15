@@ -7,27 +7,42 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	appcrypto "github.com/dujiao-next/internal/crypto"
 	"github.com/dujiao-next/internal/modules/smsreceive/contract"
 	"github.com/dujiao-next/internal/modules/smsreceive/domain"
+	wallet "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/shopspring/decimal"
 )
 
 type Options struct {
-	Store           contract.Store
-	ProviderFactory func(string) contract.Provider
-	AppSecretKey    string
-	Orders          contract.OrderReader
-	Now             func() time.Time
+	NumberPayments         contract.NumberPayments
+	Currency               func() (string, error)
+	Store                  contract.Store
+	ProviderFactory        func(string) contract.Provider
+	PricingProviderFactory func(string) contract.PricingProvider
+	NumberProviderFactory  func(string) contract.NumberProvider
+	Wallet                 wallet.ServiceBalance
+	AppSecretKey           string
+	Orders                 contract.OrderReader
+	Now                    func() time.Time
 }
 type Service struct {
-	store           contract.Store
-	providerFactory func(string) contract.Provider
-	encryptionKey   []byte
-	orders          contract.OrderReader
-	now             func() time.Time
+	numberPayments         contract.NumberPayments
+	currency               func() (string, error)
+	store                  contract.Store
+	providerFactory        func(string) contract.Provider
+	pricingProviderFactory func(string) contract.PricingProvider
+	numberProviderFactory  func(string) contract.NumberProvider
+	wallet                 wallet.ServiceBalance
+	pricesMu               sync.Mutex
+	pricesAt               time.Time
+	prices                 []contract.NumberPrice
+	encryptionKey          []byte
+	orders                 contract.OrderReader
+	now                    func() time.Time
 }
 
 func NewService(opts Options) *Service {
@@ -38,7 +53,7 @@ func NewService(opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{store: opts.Store, providerFactory: opts.ProviderFactory, encryptionKey: appcrypto.DeriveKey(opts.AppSecretKey), orders: opts.Orders, now: now}
+	return &Service{numberPayments: opts.NumberPayments, store: opts.Store, currency: opts.Currency, providerFactory: opts.ProviderFactory, pricingProviderFactory: opts.PricingProviderFactory, numberProviderFactory: opts.NumberProviderFactory, wallet: opts.Wallet, encryptionKey: appcrypto.DeriveKey(opts.AppSecretKey), orders: opts.Orders, now: now}
 }
 
 func (s *Service) Settings() (*contract.SettingsView, error) {

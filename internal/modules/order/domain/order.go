@@ -12,6 +12,8 @@ import (
 
 // Order 订单表
 type Order struct {
+	ServiceKind             string       `gorm:"type:varchar(30);index" json:"service_kind,omitempty"`
+	ServiceReference        string       `gorm:"type:varchar(36);index" json:"service_reference,omitempty"`
 	DirectClosureStatus     string       `gorm:"type:varchar(16);not null;default:''" json:"-"`
 	DirectClosureReason     string       `gorm:"type:varchar(32);not null;default:''" json:"-"`
 	ID                      uint         `gorm:"primarykey" json:"id"`                                                             // 主键

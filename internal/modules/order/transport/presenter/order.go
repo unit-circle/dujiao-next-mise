@@ -69,6 +69,8 @@ func NewOrderSummaryList(orders []orderdomain.Order) []OrderSummary {
 
 // OrderDetail 订单详情响应（完整字段）
 type OrderDetail struct {
+	ServiceKind              string             `json:"service_kind,omitempty"`
+	ServiceReference         string             `json:"service_reference,omitempty"`
 	DirectClosure            *misequote.Closure `json:"direct_closure,omitempty"`
 	AccountTeamID            uint               `json:"account_team_id,omitempty"`
 	OrderNo                  string             `json:"order_no"`
@@ -109,6 +111,8 @@ type OrderRefundResp struct {
 // 内部自动处理 upstream 类型伪装和成本价清除。
 func NewOrderDetail(o *orderdomain.Order) OrderDetail {
 	d := OrderDetail{
+		ServiceKind:             o.ServiceKind,
+		ServiceReference:        o.ServiceReference,
 		DirectClosure:           o.DirectClosure(),
 		AccountTeamID:           o.AccountTeamID,
 		OrderNo:                 o.OrderNo,

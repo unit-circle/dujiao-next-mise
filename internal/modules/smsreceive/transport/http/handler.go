@@ -6,6 +6,7 @@ import (
 
 	"github.com/dujiao-next/internal/modules/smsreceive/application"
 	"github.com/dujiao-next/internal/modules/smsreceive/contract"
+	wallet "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/gin-gonic/gin"
@@ -24,6 +25,13 @@ func NewHandler(service *application.Service) *Handler {
 // mutation rate limits. No unauthenticated redemption or upstream proxy exists.
 func (h *Handler) RegisterUser(group *gin.RouterGroup) {
 	g := group.Group("/sms-receive")
+	g.GET("/countries", h.NumberCountries)
+	g.POST("/quotes", h.QuoteNumber)
+	g.POST("/numbers", h.BuyNumber)
+	g.GET("/numbers", h.NumberOrders)
+	g.GET("/numbers/:id", h.NumberOrder)
+	g.POST("/numbers/:id/refresh", h.RefreshNumber)
+	g.POST("/numbers/:id/cancel", h.CancelNumber)
 	g.GET("/me", h.Me)
 	g.POST("/redeem", h.Redeem)
 	g.POST("/leases", h.Start)
@@ -34,9 +42,14 @@ func (h *Handler) RegisterUser(group *gin.RouterGroup) {
 }
 func (h *Handler) RegisterAdmin(group *gin.RouterGroup) {
 	g := group.Group("/sms-receive")
+	g.GET("/numbers", h.AdminNumberOrders)
 	g.GET("/settings", h.Settings)
 	g.PUT("/settings", h.UpdateSettings)
 	g.POST("/test", h.TestConnection)
+	g.GET("/smspool/settings", h.PricingSettings)
+	g.PUT("/smspool/settings", h.UpdatePricingSettings)
+	g.POST("/smspool/test", h.PricingBalance)
+	g.GET("/smspool/prices", h.PreviewNumberPrices)
 	g.GET("/cards", h.Cards)
 	g.POST("/cards", h.GenerateCards)
 	g.POST("/cards/:id/reveal", h.RevealCard)
@@ -114,6 +127,31 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 func (h *Handler) TestConnection(c *gin.Context) {
 	v, e := h.service.TestConnection(c.Request.Context())
 	reply(c, v, e)
+}
+
+func (h *Handler) PricingSettings(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	v, e := h.service.PricingSettings()
+	reply(c, v, e)
+}
+func (h *Handler) UpdatePricingSettings(c *gin.Context) {
+	var in contract.PricingSettingsInput
+	if c.ShouldBindJSON(&in) != nil {
+		fail(c, contract.ErrInvalid)
+		return
+	}
+	v, e := h.service.UpdatePricingSettings(in)
+	reply(c, v, e)
+}
+func (h *Handler) PricingBalance(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	v, e := h.service.PricingBalance(c.Request.Context())
+	reply(c, gin.H{"balance_usd": v}, e)
+}
+func (h *Handler) PreviewNumberPrices(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	v, e := h.service.PreviewNumberPrices(c.Request.Context())
+	reply(c, gin.H{"items": v}, e)
 }
 func (h *Handler) GenerateCards(c *gin.Context) {
 	var in contract.GenerateCardsInput
@@ -202,6 +240,10 @@ func fail(c *gin.Context, e error) {
 	code := response.CodeBadRequest
 	key := "sms_receive_invalid"
 	switch {
+	case errors.Is(e, wallet.ErrInsufficientBalance):
+		key = "sms_number_balance"
+	case errors.Is(e, contract.ErrQuoteExpired):
+		key = "sms_number_quote_expired"
 	case errors.Is(e, contract.ErrInvalid):
 	case errors.Is(e, contract.ErrDisabled):
 		key = "sms_receive_disabled"

@@ -145,3 +145,16 @@ func TestWalletRechargePaymentPayloadOmitsSensitiveFields(t *testing.T) {
 		t.Error("recharge_no should appear")
 	}
 }
+
+func TestSMSWalletEntryLinksOnlyValidatedServiceOrders(t *testing.T) {
+	for _, tc := range []struct{ kind, ref, want string }{
+		{"sms_pay", "sms:00000000-0000-4000-8000-000000000003:pay", "00000000-0000-4000-8000-000000000003"},
+		{"sms_refund", "sms:00000000-0000-4000-8000-000000000003:refund", "00000000-0000-4000-8000-000000000003"},
+		{"sms_pay", "sms:javascript:alert(1):pay", ""},
+		{"recharge", "sms:00000000-0000-4000-8000-000000000003:pay", ""},
+	} {
+		if got := NewWalletTransactionResp(&walletdomain.Transaction{Type: tc.kind, Reference: tc.ref}).ServiceOrderID; got != tc.want {
+			t.Fatal(got, tc)
+		}
+	}
+}

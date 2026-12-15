@@ -6,17 +6,21 @@ import (
 
 	"github.com/dujiao-next/internal/modules/smsreceive/contract"
 	"github.com/dujiao-next/internal/modules/smsreceive/domain"
+	wallet "github.com/dujiao-next/internal/modules/wallet/contract"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db            *gorm.DB
+	walletFactory func(*gorm.DB) wallet.Repository
+}
 
 var _ contract.Store = (*Store)(nil)
 
 func New(db *gorm.DB) *Store { return &Store{db: db} }
 func (s *Store) WithinTransaction(fn func(contract.Store) error) error {
-	return s.db.Transaction(func(tx *gorm.DB) error { return fn(New(tx)) })
+	return s.db.Transaction(func(tx *gorm.DB) error { return fn(NewWithWallet(tx, s.walletFactory)) })
 }
 func locked(q *gorm.DB, lock bool) *gorm.DB {
 	if lock {

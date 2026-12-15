@@ -25,6 +25,7 @@ func RegisterAdminRoutes(paymentProtected gin.IRoutes, handler *AdminHandler) {
 	paymentProtected.GET("/users/:id/wallet", handler.GetUserWallet)
 	paymentProtected.GET("/users/:id/wallet/transactions", handler.GetUserTransactions)
 	paymentProtected.POST("/users/:id/wallet/adjust", handler.AdjustUserWallet)
+	paymentProtected.GET("/wallet/customers", handler.PositiveBalanceCustomers)
 	paymentProtected.GET("/wallet/recharges", handler.GetRecharges)
 	paymentProtected.GET("/wallet/recharges/:id", handler.GetRechargeDetail)
 	paymentProtected.POST("/wallet/recharges/:id/manual-confirm-payment", handler.ConfirmRecharge)

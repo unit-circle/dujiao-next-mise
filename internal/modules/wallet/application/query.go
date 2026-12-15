@@ -105,3 +105,11 @@ func (s *Service) GetBalancesByUserIDs(userIDs []uint) (map[uint]money.Amount, e
 	}
 	return result, nil
 }
+
+func (s *Service) PositiveBalanceCustomers(page, size int) (*walletcontract.BalanceCustomers, error) {
+	r, ok := s.repository.(walletcontract.BalanceCustomerReader)
+	if !ok {
+		return nil, walletcontract.ErrAccountNotFound
+	}
+	return r.PositiveBalanceCustomers(page, size)
+}

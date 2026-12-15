@@ -312,6 +312,22 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			return err
 		}
 
+		// SMS reservations have no stock to restore. Account for a late full
+		// payment, preserving cancellation as a durable refund-only instruction.
+		lateSMS := lockedOrder.ServiceKind == "smspool" && lockedOrder.Status == constants.OrderStatusCanceled && lockedOrder.PaidAt == nil
+		if lateSMS && status == constants.PaymentStatusSuccess && paymentCoveredOrderAmount(lockedPayment, input.Amount.Decimal).GreaterThanOrEqual(normalizeOrderAmount(lockedOrder.TotalAmount.Decimal.Sub(lockedOrder.WalletPaidAmount.Decimal))) {
+			cancelledAt := lockedOrder.CanceledAt
+			if cancelledAt == nil {
+				cancelledAt = &now
+			}
+			if err := orderapp.ReopenCanceledOrderInTx(tx, lockedOrder, now); err != nil {
+				return err
+			}
+			if err := tx.Orders().UpdateFields(lockedOrder.ID, map[string]interface{}{"canceled_at": cancelledAt}); err != nil {
+				return err
+			}
+			lockedOrder.CanceledAt = cancelledAt
+		}
 		orderOpen := lockedOrder.Status == constants.OrderStatusPendingPayment && lockedOrder.PaidAt == nil
 
 		// 金额守恒：一笔支付只有覆盖订单当前的在线应付额才允许履约。
@@ -319,7 +335,7 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 		// 缺少这道校验就能用旧链接的小额付款换到整单商品。
 		requiredOnlineAmount := normalizeOrderAmount(lockedOrder.TotalAmount.Decimal.Sub(lockedOrder.WalletPaidAmount.Decimal))
 		coveredOnlineAmount := paymentCoveredOrderAmount(lockedPayment, input.Amount.Decimal)
-		underpaid := status == constants.PaymentStatusSuccess && orderOpen &&
+		underpaid := status == constants.PaymentStatusSuccess && (orderOpen || lateSMS) &&
 			coveredOnlineAmount.LessThan(requiredOnlineAmount)
 
 		if manualRecover && underpaid {

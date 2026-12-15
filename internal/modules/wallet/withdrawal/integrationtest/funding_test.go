@@ -99,3 +99,18 @@ func TestFundingCashRefundRequiresOriginalPaymentEvidence(t *testing.T) {
 	l.rows[0].Currency = "USD"
 	l.check(t, "0.00", map[uint]contract.FundingOrder{2: {ID: 2, TotalAmount: amt("50"), OnlinePaidAmount: amt("50"), PaidAt: &now}})
 }
+
+func TestSMSRefundRestoresOriginalCashWithoutConvertingGifts(t *testing.T) {
+	l := &ledger{}
+	l.add("recharge", "in", "20", 0)
+	l.add("gift_card_redeem", "in", "80", 0)
+	l.add("sms_pay", "out", "50", 0)
+	l.rows[len(l.rows)-1].Reference = "sms:test:pay"
+	l.check(t, "0.00", nil)
+	l.add("sms_refund", "in", "50", 0)
+	l.rows[len(l.rows)-1].Reference = "sms:test:refund"
+	l.check(t, "20.00", nil)
+	l.add("sms_refund", "in", "50", 0)
+	l.rows[len(l.rows)-1].Reference = "sms:unrelated:refund"
+	l.check(t, "20.00", nil)
+}

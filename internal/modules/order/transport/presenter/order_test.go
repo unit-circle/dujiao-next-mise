@@ -238,3 +238,11 @@ func TestNewOrderDetailNilSafety(t *testing.T) {
 		t.Error("expected nil items")
 	}
 }
+
+func TestNumberServiceDeliveryReferenceSurvivesPresentation(t *testing.T) {
+	o := &orderdomain.Order{ServiceKind: "smspool", ServiceReference: "00000000-0000-4000-8000-000000000001", OrderNo: "SN-fixture", Status: "pending_payment"}
+	d := NewOrderDetailTruncated(o)
+	if d.ServiceKind != o.ServiceKind || d.ServiceReference != o.ServiceReference {
+		t.Fatal("SMS delivery link lost in customer order detail")
+	}
+}

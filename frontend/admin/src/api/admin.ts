@@ -481,6 +481,7 @@ export const adminAPI = {
   manualConfirmRecharge: (id: number, payload: { payment_id: number; provider_ref?: string; remark?: string }) => api.post(`/admin/wallet/recharges/${id}/manual-confirm-payment`, payload),
   manualRefundRecharge: (id: number, payload: { amount: string; remark?: string; request_id: string; payment_fee_refunded: boolean }) => api.post(`/admin/wallet/recharges/${id}/manual-refund`, payload),
 
+  getWalletCustomers: (params?: Record<string, unknown>) => api.get('/admin/wallet/customers', { params }),
   getWalletRecharges: (params?: Record<string, unknown>) =>
     api.get('/admin/wallet/recharges', { params }),
   adjustUserWallet: (id: number, data: AdminAdjustWalletPayload) =>

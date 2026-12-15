@@ -5,6 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	carddomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
+	coupondomain "github.com/dujiao-next/internal/modules/coupon/domain"
+	orderrefund "github.com/dujiao-next/internal/modules/order/application/refund"
+	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
+	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
+	"github.com/google/uuid"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -620,5 +626,334 @@ func TestSMSMetadataWithoutRegisteredOfferCannotReserveOrder(t *testing.T) {
 	v, err := c.SMSReceiveService.Capacity()
 	if err != nil || v.HeldUses != 0 || v.CommittedUses != 0 {
 		t.Fatalf("unregistered order reserved capacity %+v %v", v, err)
+	}
+}
+
+// Everything below uses an in-process gateway and supplier; no network or paid
+// allocation is performed. The real payment and refund ledgers are exercised.
+type numberSupplier struct {
+	calls  int
+	reject bool
+	state  string
+}
+
+func (*numberSupplier) Balance(context.Context) (string, error) { return "5.16", nil }
+func (*numberSupplier) Countries(context.Context) ([]smscontract.NumberCountry, error) {
+	return nil, nil
+}
+func (*numberSupplier) Prices(context.Context) ([]smscontract.NumberPrice, error) {
+	return []smscontract.NumberPrice{{CountryID: 12, CountryName: "Philippines", CountryCode: "PH", PoolID: 7, CostUSD: "0.05"}}, nil
+}
+func (p *numberSupplier) Purchase(_ context.Context, in smscontract.NumberPurchase) (*smscontract.NumberResult, error) {
+	p.calls++
+	if in.MaxPriceUSD != "0.05" || in.PoolID != 7 || in.CountryID != 12 {
+		return nil, fmt.Errorf("quote snapshot changed")
+	}
+	if p.reject {
+		return nil, &smscontract.RejectedPurchase{}
+	}
+	return &smscontract.NumberResult{ID: "fixture-number", Phone: "+639000000000", ExpiresAt: time.Now().Add(20 * time.Minute)}, nil
+}
+func (p *numberSupplier) Check(context.Context, string) (*smscontract.NumberStatus, error) {
+	return &smscontract.NumberStatus{Status: p.state, SMSCode: "123456", FullSMS: "Synthetic code"}, nil
+}
+func (*numberSupplier) Cancel(context.Context, string) (string, error) { return "refunded", nil }
+
+type numberGateway struct{}
+
+func (numberGateway) Type() string                              { return "epay" }
+func (numberGateway) ValidateConfig(jsonmap.JSON, string) error { return nil }
+func (numberGateway) CreatePayment(_ context.Context, _ jsonmap.JSON, in paymentcontract.GatewayCreateInput) (*paymentcontract.GatewayCreateResult, error) {
+	return &paymentcontract.GatewayCreateResult{ProviderRef: fmt.Sprint(in.PaymentID), QRCodeURL: "https://example.invalid/fixture-only", AmountSent: in.Amount.String(), CurrencySent: "CNY"}, nil
+}
+func (numberGateway) Lookup(string, string) (paymentcontract.GatewayProvider, bool) {
+	return numberGateway{}, true
+}
+
+type numberFixture struct {
+	c   *container.Container
+	db  *gorm.DB
+	p   *numberSupplier
+	now time.Time
+}
+
+func setupNumbers(t *testing.T) *numberFixture {
+	t.Helper()
+	c, db := fixture(t)
+	if e := db.AutoMigrate(&paymentdomain.Payment{}, &paymentdomain.PaymentChannel{}, &walletdomain.Account{}, &walletdomain.Transaction{}, &userdomain.User{}, &orderdomain.OrderRefundRecord{}, &carddomain.Secret{}, &coupondomain.Coupon{}, &coupondomain.CouponUsage{}); e != nil {
+		t.Fatal(e)
+	}
+	w := walletstore.New(db)
+	c.WalletService = walletapp.NewService(walletapp.Options{Repository: w, Transactions: w})
+	c.OrderService = orderapp.NewOrderService(orderapp.OrderServiceOptions{OrderStore: c.OrderStore, ProductStore: c.ProductRepo, ProductSKUStore: c.ProductSKURepo, WalletService: c.WalletService})
+	c.OrderRefundService = orderrefund.New(c.OrderStore, nil, nil, nil, c.WalletService, nil)
+	c.OrderRefundService.SetEntitlementRefundGuard(integration{c})
+	f := &numberFixture{c: c, db: db, p: &numberSupplier{state: "waiting"}, now: time.Now()}
+	c.SMSReceiveService = smsapp.NewService(smsapp.Options{Store: smsstore.NewWithWallet(db, func(tx *gorm.DB) walletcontract.Repository { return walletstore.New(tx) }), Wallet: c.WalletService, NumberPayments: numberPayments{integration{c}}, AppSecretKey: "fixture-only-secret", Now: func() time.Time { return f.now }, PricingProviderFactory: func(string) smscontract.PricingProvider { return f.p }, NumberProviderFactory: func(string) smscontract.NumberProvider { return f.p }})
+	yes := true
+	if _, e := c.SMSReceiveService.UpdatePricingSettings(smscontract.PricingSettingsInput{APIKey: "fixture-only-key", Enabled: &yes}); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.Create(&userdomain.User{ID: 42, Email: "number-" + uuid.NewString() + "@example.invalid", PasswordHash: "fixture"}).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := db.Create(&walletdomain.Account{UserID: 42, Balance: money.FromDecimal(decimal.NewFromInt(10))}).Error; e != nil {
+		t.Fatal(e)
+	}
+	for i, method := range []string{"alipay", "wechat", "qqpay"} {
+		if e := db.Create(&paymentdomain.PaymentChannel{ID: uint(i + 1), Name: method, ProviderType: "epay", ChannelType: method, InteractionMode: "qr", IsActive: true, ConfigJSON: jsonmap.JSON{}}).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	c.PaymentService = paymentapp.NewPaymentService(paymentapp.PaymentServiceOptions{OrderStore: c.OrderStore, ProductRepo: c.ProductRepo, ProductSKURepo: c.ProductSKURepo, PaymentStore: paymentstore.New(db, "fixture-only-secret"), ChannelStore: paymentstore.NewChannelStore(db), WalletRepo: w, WalletService: c.WalletService, PaymentProviderRegistry: numberGateway{}})
+	c.PaymentService.PaidEntitlements = integration{c}
+	return f
+}
+func (f *numberFixture) reserve(t *testing.T, method string) *smsdomain.NumberOrder {
+	t.Helper()
+	q, e := f.c.SMSReceiveService.QuoteNumber(context.Background(), 42, 12)
+	if e != nil {
+		t.Fatal(e)
+	}
+	n, e := f.c.SMSReceiveService.BuyNumberWithMethod(context.Background(), 42, q.ID, method)
+	if e != nil || n.Status != "pending_payment" || n.CommerceOrderNo == "" || f.p.calls != 0 {
+		t.Fatalf("reservation=%+v error=%v calls=%d", n, e, f.p.calls)
+	}
+	again, e := f.c.SMSReceiveService.BuyNumberWithMethod(context.Background(), 42, q.ID, method)
+	if e != nil || again.ID != n.ID || again.CommerceOrderNo != n.CommerceOrderNo {
+		t.Fatal("reservation retry was not idempotent", e)
+	}
+	return n
+}
+func (f *numberFixture) payment(t *testing.T, n *smsdomain.NumberOrder, channel uint, balance bool) *paymentapp.CreatePaymentResult {
+	t.Helper()
+	o, e := (numberPayments{integration{f.c}}).readOrder(n)
+	if e != nil {
+		t.Fatal(e)
+	}
+	r, e := f.c.PaymentService.CreatePayment(paymentapp.CreatePaymentInput{OrderID: o.ID, ChannelID: channel, UseBalance: balance, Context: context.Background()})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return r
+}
+func (f *numberFixture) callback(t *testing.T, r *paymentapp.CreatePaymentResult) {
+	t.Helper()
+	p := r.Payment
+	in := paymentapp.PaymentCallbackInput{PaymentID: p.ID, ChannelID: p.ChannelID, OrderNo: p.GatewayOrderNo, Status: "success", ProviderRef: p.ProviderRef, Amount: p.Amount, Currency: "CNY"}
+	bad := in
+	bad.Amount = money.FromDecimal(decimal.NewFromInt(999))
+	if _, e := f.c.PaymentService.HandleCallback(bad); e == nil {
+		t.Fatal("wrong payment amount accepted")
+	}
+	for i := 0; i < 2; i++ {
+		if _, e := f.c.PaymentService.HandleCallback(in); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if f.p.calls != 0 {
+		t.Fatal("callback allocated a number")
+	}
+}
+func (f *numberFixture) refresh(t *testing.T, n *smsdomain.NumberOrder, cancel bool) *smsdomain.NumberOrder {
+	t.Helper()
+	v, e := f.c.SMSReceiveService.RefreshNumber(context.Background(), 42, n.ID, cancel)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
+func (f *numberFixture) balance(t *testing.T, want string) {
+	t.Helper()
+	a, e := f.c.WalletService.GetAccount(42)
+	if e != nil || a.Balance.String() != want {
+		t.Fatalf("wallet=%+v want=%s err=%v", a, want, e)
+	}
+}
+
+func TestNumberOnlinePaymentAndDelivery(t *testing.T) {
+	for i, method := range []string{"alipay", "wechat"} {
+		t.Run(method, func(t *testing.T) {
+			f := setupNumbers(t)
+			n := f.reserve(t, method)
+			f.balance(t, "10.00")
+			o, _ := (numberPayments{integration{f.c}}).readOrder(n)
+			if _, e := f.c.PaymentService.CreatePayment(paymentapp.CreatePaymentInput{OrderID: o.ID, ChannelID: 3}); e == nil {
+				t.Fatal("unrequested channel accepted")
+			}
+			if _, e := f.c.SMSReceiveService.RefreshNumber(context.Background(), 99, n.ID, false); e == nil {
+				t.Fatal("other user accessed order")
+			}
+			r := f.payment(t, n, uint(i+1), false)
+			f.callback(t, r)
+			n = f.refresh(t, n, false)
+			if n.Status != "waiting" || f.p.calls != 1 {
+				t.Fatalf("allocation %+v calls=%d", n, f.p.calls)
+			}
+			f.refresh(t, n, false)
+			if f.p.calls != 1 {
+				t.Fatal("duplicate allocation")
+			}
+			f.balance(t, "10.00")
+			f.now = f.now.Add(31 * time.Second)
+			f.p.state = "received"
+			n = f.refresh(t, n, false)
+			if n.Status != "received" || n.SMSCode != "123456" || !n.PaymentSynced {
+				t.Fatalf("delivery %+v", n)
+			}
+			o, _ = f.c.OrderStore.GetByID(o.ID)
+			if o.Status != "delivered" || o.Fulfillment == nil {
+				t.Fatal("commerce delivery missing")
+			}
+			f.refresh(t, n, true)
+			f.balance(t, "10.00")
+		})
+	}
+}
+func TestNumberPaidFailureRefundAndRetry(t *testing.T) {
+	for _, walletOnly := range []bool{false, true} {
+		t.Run(fmt.Sprint(walletOnly), func(t *testing.T) {
+			f := setupNumbers(t)
+			n := f.reserve(t, "alipay")
+			r := f.payment(t, n, 1, walletOnly)
+			if !walletOnly {
+				f.callback(t, r)
+			} else if !r.OrderPaid {
+				t.Fatal("wallet payment not paid")
+			}
+			f.p.reject = true
+			n = f.refresh(t, n, false)
+			if n.Status != "refunded" || f.p.calls != 1 {
+				t.Fatalf("refund %+v", n)
+			}
+			want := "10.34"
+			if walletOnly {
+				want = "10.00"
+			}
+			f.balance(t, want)
+			// Replay settlement after a crash between the credit and SMS state update.
+			if e := f.db.Model(&smsdomain.NumberOrder{}).Where("id = ?", n.ID).Update("status", "refund_pending").Error; e != nil {
+				t.Fatal(e)
+			}
+			f.refresh(t, n, false)
+			f.balance(t, want)
+			var count int64
+			f.db.Model(&walletdomain.Transaction{}).Where("reference = ?", numberRefundKey(n)).Count(&count)
+			if count != 1 {
+				t.Fatal("refund duplicated", count)
+			}
+			o, _ := (numberPayments{integration{f.c}}).readOrder(n)
+			if e := (integration{f.c}).CheckRefundAllowed(o.ID); !errors.Is(e, smscontract.ErrRefundBlocked) {
+				t.Fatal("ordinary refund bypass", e)
+			}
+		})
+	}
+}
+func TestNumberCancelLatePaymentRefundOnly(t *testing.T) {
+	f := setupNumbers(t)
+	n := f.reserve(t, "wechat")
+	r := f.payment(t, n, 2, false)
+	n = f.refresh(t, n, true)
+	if n.Status != "cancelled" || f.p.calls != 0 {
+		t.Fatalf("cancel %+v", n)
+	}
+	f.balance(t, "10.00")
+	f.callback(t, r)
+	n = f.refresh(t, n, false)
+	if n.Status != "refunded" || f.p.calls != 0 {
+		t.Fatalf("late payment allocated %+v calls=%d", n, f.p.calls)
+	}
+	f.balance(t, "10.34")
+}
+func TestNumberExpiredQuoteAndPaymentRecovery(t *testing.T) {
+	f := setupNumbers(t)
+	q, e := f.c.SMSReceiveService.QuoteNumber(context.Background(), 42, 12)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.now = f.now.Add(61 * time.Second)
+	if _, e = f.c.SMSReceiveService.BuyNumberWithMethod(context.Background(), 42, q.ID, "alipay"); !errors.Is(e, smscontract.ErrQuoteExpired) {
+		t.Fatal(e)
+	}
+	n := f.reserve(t, "alipay")
+	r := f.payment(t, n, 1, false)
+	// Lose the post-commit hook, then recover without allocating in the callback.
+	f.c.PaymentService.PaidEntitlements = nil
+	f.callback(t, r)
+	previous := gormdb.DB
+	gormdb.DB = f.db
+	t.Cleanup(func() { gormdb.DB = previous })
+	if e := NewWorker(f.c).recoverNumberPayments(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	n = f.refresh(t, n, false)
+	if n.Status != "waiting" || f.p.calls != 1 {
+		t.Fatal("lost callback not recovered")
+	}
+}
+
+func TestNumberUnpaidExpiryAndDelayedWorker(t *testing.T) {
+	for _, paid := range []bool{false, true} {
+		t.Run(fmt.Sprint(paid), func(t *testing.T) {
+			f := setupNumbers(t)
+			n := f.reserve(t, "alipay")
+			if paid {
+				r := f.payment(t, n, 1, false)
+				f.callback(t, r)
+			}
+			// The worker may restart after the payment deadline. A timely payment must
+			// remain deliverable, while an unpaid reservation expires without any spend.
+			f.now = f.now.Add(16 * time.Minute)
+			n = f.refresh(t, n, false)
+			if paid {
+				if n.Status != "waiting" || f.p.calls != 1 {
+					t.Fatalf("timely payment lost %+v", n)
+				}
+			} else {
+				if n.Status != "cancelled" || f.p.calls != 0 {
+					t.Fatalf("unpaid expiration %+v", n)
+				}
+			}
+			f.balance(t, "10.00")
+		})
+	}
+}
+func TestNumberPaidCancellationRefundsOnce(t *testing.T) {
+	f := setupNumbers(t)
+	n := f.reserve(t, "wechat")
+	r := f.payment(t, n, 2, false)
+	f.callback(t, r)
+	n = f.refresh(t, n, false)
+	if n.Status != "waiting" {
+		t.Fatal(n.Status)
+	}
+	n = f.refresh(t, n, true)
+	if n.Status != "refunded" {
+		t.Fatal(n.Status)
+	}
+	f.refresh(t, n, true)
+	f.balance(t, "10.34")
+	if f.p.calls != 1 {
+		t.Fatal("cancellation bought a replacement")
+	}
+}
+func TestNumberCancelledMixedPaymentCreditsOnlyReceivedFunds(t *testing.T) {
+	f := setupNumbers(t)
+	if e := f.db.Model(&walletdomain.Account{}).Where("user_id = ?", 42).Update("balance", "0.10").Error; e != nil {
+		t.Fatal(e)
+	}
+	n := f.reserve(t, "alipay")
+	r := f.payment(t, n, 1, true)
+	f.balance(t, "0.00")
+	if r.Payment.Amount.String() != "0.24" {
+		t.Fatal("mixed payment amount", r.Payment.Amount.String())
+	}
+	n = f.refresh(t, n, true)
+	f.balance(t, "0.10")
+	f.callback(t, r)
+	n = f.refresh(t, n, false)
+	f.balance(t, "0.34")
+	if f.p.calls != 0 || n.Status != "cancelled" {
+		t.Fatal("underpaid cancelled order allocated", n)
 	}
 }

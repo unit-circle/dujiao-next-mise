@@ -31,6 +31,7 @@ func ProvenCash(account *walletdomain.Account, rows []walletdomain.Transaction, 
 	}
 	reserved := map[uint]*fundingPool{}
 	refunds := map[uint]*fundingPool{}
+	servicePayments := map[string]*fundingPool{}
 	holds := map[string]decimal.Decimal{}
 	for _, r := range rows {
 		amount := r.Amount.Decimal
@@ -63,6 +64,13 @@ func ProvenCash(account *walletdomain.Account, rows []walletdomain.Transaction, 
 			}
 			cash = cash.Sub(spentCash)
 			balance = balance.Sub(amount)
+			if r.Type == "sms_pay" && strings.HasPrefix(r.Reference, "sms:") && strings.HasSuffix(r.Reference, ":pay") {
+				key := strings.TrimSuffix(r.Reference, ":pay")
+				if servicePayments[key] != nil {
+					return decimal.Zero, contract.ErrConflict
+				}
+				servicePayments[key] = &fundingPool{total: amount, cash: spentCash}
+			}
 			if r.Type == constants.WalletTxnTypeOrderPay && id > 0 {
 				p := reserved[id]
 				if p == nil {
@@ -78,6 +86,12 @@ func ProvenCash(account *walletdomain.Account, rows []walletdomain.Transaction, 
 			// face value as the wallet's currency.
 			sameCurrency := strings.EqualFold(strings.TrimSpace(r.Currency), currency)
 			switch r.Type {
+			case "sms_refund":
+				key := strings.TrimSuffix(r.Reference, ":refund")
+				if p := servicePayments[key]; p != nil && amount.Equal(p.total) {
+					creditedCash = takeRestrictedFirst(p, amount)
+					delete(servicePayments, key)
+				}
 			case constants.WalletTxnTypeRecharge, constants.WalletTxnTypeOrderUnderpaidCredit, "affiliate_transfer":
 				if sameCurrency {
 					creditedCash = amount

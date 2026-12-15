@@ -13,15 +13,22 @@ import (
 	"github.com/dujiao-next/internal/i18n"
 	"github.com/dujiao-next/internal/logger"
 	fulfillmentapp "github.com/dujiao-next/internal/modules/fulfillment/application"
+	orderrefund "github.com/dujiao-next/internal/modules/order/application/refund"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	smsapp "github.com/dujiao-next/internal/modules/smsreceive/application"
 	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
+	smsdomain "github.com/dujiao-next/internal/modules/smsreceive/domain"
 	smsstore "github.com/dujiao-next/internal/modules/smsreceive/infrastructure/gormstore"
 	"github.com/dujiao-next/internal/modules/smsreceive/infrastructure/sms688client"
+	"github.com/dujiao-next/internal/modules/smsreceive/infrastructure/smspoolclient"
+	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
+	walletstore "github.com/dujiao-next/internal/modules/wallet/infrastructure/gormstore"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 type integration struct{ c *container.Container }
@@ -33,8 +40,12 @@ func Install(c *container.Container) *smsapp.Service {
 	}
 	d := integration{c}
 	c.SMSReceiveService = smsapp.NewService(smsapp.Options{
-		Store: smsstore.New(gormdb.DB), AppSecretKey: c.Config.App.SecretKey, Orders: d,
-		ProviderFactory: func(key string) smscontract.Provider { return sms688client.New(key) },
+		NumberPayments: numberPayments{d},
+		Currency:       func() (string, error) { return c.SettingService.GetSiteCurrency("CNY") },
+		Store:          smsstore.NewWithWallet(gormdb.DB, func(tx *gorm.DB) walletcontract.Repository { return walletstore.New(tx) }), Wallet: c.WalletService, AppSecretKey: c.Config.App.SecretKey, Orders: d,
+		ProviderFactory:        func(key string) smscontract.Provider { return sms688client.New(key) },
+		PricingProviderFactory: func(key string) smscontract.PricingProvider { return smspoolclient.New(key) },
+		NumberProviderFactory:  func(key string) smscontract.NumberProvider { return smspoolclient.New(key) },
 	})
 	if c.PaymentService != nil {
 		c.PaymentService.PaidEntitlements = d
@@ -173,7 +184,17 @@ func (d integration) CheckProduct(productID, skuID uint) error {
 }
 
 func (d integration) DeliverPaidOrder(id uint) error {
-	_, err := d.deliver(context.Background(), id)
+	o, err := d.c.OrderStore.GetByID(id)
+	if err != nil {
+		return err
+	}
+	if o != nil && o.ServiceKind == "smspool" {
+		if o.PaidAt == nil {
+			return smscontract.ErrInvalid
+		}
+		return d.c.SMSReceiveService.WakeNumberPayment(o.UserID, o.ServiceReference)
+	}
+	_, err = d.deliver(context.Background(), id)
 	return err
 }
 
@@ -259,6 +280,9 @@ func (d integration) CheckRefundAllowed(id uint) error {
 	if o == nil {
 		return smscontract.ErrNotFound
 	}
+	if o.ServiceKind == "smspool" {
+		return smscontract.ErrRefundBlocked
+	}
 	for _, item := range o.Items {
 		if uses, _ := snapshotEntitlement(item); uses > 0 {
 			return d.c.SMSReceiveService.CheckRefundAllowed(id)
@@ -267,13 +291,16 @@ func (d integration) CheckRefundAllowed(id uint) error {
 	return nil
 }
 
-func (d integration) CheckApprovedRefund(id uint, key string, _ money.Amount) error {
+func (d integration) CheckApprovedRefund(id uint, key string, amount money.Amount) error {
 	o, err := d.c.OrderStore.GetByID(id)
 	if err != nil {
 		return err
 	}
 	if o == nil {
 		return smscontract.ErrNotFound
+	}
+	if o.ServiceKind == "smspool" {
+		return d.checkNumberRefund(o, key, amount)
 	}
 	for _, item := range o.Items {
 		if uses, _ := snapshotEntitlement(item); uses > 0 {
@@ -328,6 +355,14 @@ func (w *Worker) Start(ctx context.Context) error {
 				logger.Warnw("sms_receive_reconciliation_pending")
 			}
 			stop()
+			numberCtx, numberStop := context.WithTimeout(ctx, 55*time.Second)
+			if err := w.recoverNumberPayments(numberCtx); err != nil && ctx.Err() == nil {
+				logger.Warnw("sms_number_payment_recovery_pending")
+			}
+			if err := w.c.SMSReceiveService.ReconcileNumbers(numberCtx, 20); err != nil && ctx.Err() == nil {
+				logger.Warnw("sms_number_reconciliation_pending")
+			}
+			numberStop()
 		}
 	}
 }
@@ -370,4 +405,147 @@ func (w *Worker) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+type numberPayments struct{ integration }
+
+func numberOrderNo(o *smsdomain.NumberOrder) string   { return "SN" + strings.ReplaceAll(o.ID, "-", "") }
+func numberRefundKey(o *smsdomain.NumberOrder) string { return "aftersales:sms:" + o.ID }
+
+func (d numberPayments) readOrder(o *smsdomain.NumberOrder) (*orderdomain.Order, error) {
+	v, err := d.c.OrderStore.GetAnyByOrderNoAndUser(numberOrderNo(o), o.UserID)
+	if err != nil || v == nil {
+		return v, err
+	}
+	amount, err := decimal.NewFromString(o.PriceCNY)
+	if err != nil || v.ServiceKind != "smspool" || v.ServiceReference != o.ID || v.UserID != o.UserID || v.Currency != "CNY" || !v.TotalAmount.Decimal.Equal(amount) || v.ParentID != nil {
+		return nil, smscontract.ErrInvalid
+	}
+	return v, nil
+}
+func paymentView(v *orderdomain.Order) *smscontract.NumberPayment {
+	return &smscontract.NumberPayment{OrderNo: v.OrderNo, PaidAt: v.PaidAt, Paid: v.PaidAt != nil, Closed: v.Status == constants.OrderStatusCanceled || v.CanceledAt != nil, Refunded: v.TotalAmount.Decimal.IsPositive() && v.RefundedAmount.Decimal.GreaterThanOrEqual(v.TotalAmount.Decimal)}
+}
+func (d numberPayments) Read(o *smsdomain.NumberOrder) (*smscontract.NumberPayment, error) {
+	v, err := d.readOrder(o)
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, smscontract.ErrNotFound
+	}
+	return paymentView(v), nil
+}
+func (d numberPayments) Ensure(o *smsdomain.NumberOrder) (*smscontract.NumberPayment, error) {
+	v, err := d.readOrder(o)
+	if err != nil {
+		return nil, err
+	}
+	if v != nil {
+		return paymentView(v), nil
+	}
+	amount, err := decimal.NewFromString(o.PriceCNY)
+	if err != nil || !amount.IsPositive() || o.UserID == 0 || o.PaymentExpiresAt == nil {
+		return nil, smscontract.ErrInvalid
+	}
+	var level *uint
+	if d.c.UserStore != nil {
+		u, e := d.c.UserStore.GetByID(o.UserID)
+		if e != nil {
+			return nil, e
+		}
+		if u == nil {
+			return nil, smscontract.ErrNotFound
+		}
+		level = &u.MemberLevelID
+	}
+	price := money.FromDecimal(amount)
+	v = &orderdomain.Order{OrderNo: numberOrderNo(o), UserID: o.UserID, MemberLevelID: level, ServiceKind: "smspool", ServiceReference: o.ID, Status: constants.OrderStatusPendingPayment, Currency: "CNY", OriginalAmount: price, TotalAmount: price, ExpiresAt: o.PaymentExpiresAt, CreatedAt: o.CreatedAt, UpdatedAt: time.Now()}
+	items := []orderdomain.OrderItem{{TitleJSON: jsonmap.JSON{"zh-CN": "短信接码 · " + o.CountryName, "zh-TW": "簡訊接碼 · " + o.CountryName, "en-US": "SMS verification · " + o.CountryName}, SKUSnapshotJSON: jsonmap.JSON{"sms_number_id": o.ID}, Quantity: 1, FulfillmentType: constants.FulfillmentTypeManual, OriginalUnitPrice: price, UnitPrice: price, OriginalTotalPrice: price, TotalPrice: price}}
+	err = d.c.OrderStore.WithinTransaction(func(tx ordercontract.Transaction) error { return tx.Orders().Create(v, items) })
+	if err != nil {
+		// Another retry may have won the unique order number; validate its snapshot.
+		existing, e := d.readOrder(o)
+		if e != nil || existing == nil {
+			return nil, err
+		}
+		v = existing
+	}
+	return paymentView(v), nil
+}
+func (d numberPayments) Cancel(o *smsdomain.NumberOrder) error {
+	v, err := d.readOrder(o)
+	if err != nil {
+		return err
+	}
+	if v == nil {
+		return smscontract.ErrNotFound
+	}
+	if v.Status == constants.OrderStatusCanceled {
+		return nil
+	}
+	_, err = d.c.OrderService.CancelOrder(v.ID, o.UserID)
+	return err
+}
+func (d numberPayments) Refund(o *smsdomain.NumberOrder) error {
+	v, err := d.readOrder(o)
+	if err != nil {
+		return err
+	}
+	if v == nil || d.c.OrderRefundService == nil {
+		return smscontract.ErrNotFound
+	}
+	_, _, _, err = d.c.OrderRefundService.AdminRefundToWallet(orderrefund.AdminRefundToWalletInput{OrderID: v.ID, Amount: v.TotalAmount, Remark: "SMS number not delivered; verified refund to wallet", IdempotencyKey: numberRefundKey(o)})
+	return err
+}
+func (d numberPayments) Deliver(o *smsdomain.NumberOrder) error {
+	v, err := d.readOrder(o)
+	if err != nil {
+		return err
+	}
+	if v == nil {
+		return smscontract.ErrNotFound
+	}
+	if v.Status == constants.OrderStatusDelivered || v.Status == constants.OrderStatusCompleted {
+		return nil
+	}
+	url := "/sms?number_id=" + o.ID
+	_, err = d.c.FulfillmentService.CreateSystem(fulfillmentapp.CreateSystemInput{OrderID: v.ID, Payload: url, DeliveryData: jsonmap.JSON{"sms_number": true, "url": url}})
+	if err != nil {
+		current, e := d.readOrder(o)
+		if e == nil && current != nil && (current.Status == constants.OrderStatusDelivered || current.Status == constants.OrderStatusCompleted) {
+			return nil
+		}
+	}
+	return err
+}
+func (d integration) checkNumberRefund(o *orderdomain.Order, key string, amount money.Amount) error {
+	n, err := d.c.SMSReceiveService.GetNumber(o.UserID, o.ServiceReference)
+	if err != nil {
+		return err
+	}
+	if key != numberRefundKey(n) || (n.Status != "refund_pending" && n.Status != "refunded") || !amount.Decimal.Equal(o.TotalAmount.Decimal) {
+		return smscontract.ErrRefundBlocked
+	}
+	_, err = (numberPayments{d}).readOrder(n)
+	return err
+}
+
+// Recover a lost post-commit callback, including a late payment on an already
+// cancelled reservation. No allocation happens while handling this scan.
+func (w *Worker) recoverNumberPayments(ctx context.Context) error {
+	var rows []struct {
+		UserID uint
+		ID     string
+	}
+	err := gormdb.DB.WithContext(ctx).Table("sms_number_orders n").Select("n.user_id, n.id").Joins("JOIN orders o ON o.service_reference = n.id AND o.service_kind = ?", "smspool").Where("o.paid_at IS NOT NULL AND n.status IN ?", []string{"pending_payment", "cancelled"}).Order("n.created_at").Limit(30).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if err = w.c.SMSReceiveService.WakeNumberPayment(row.UserID, row.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

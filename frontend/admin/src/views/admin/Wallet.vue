@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WalletCustomers from '@/components/admin/WalletCustomers.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -87,6 +88,7 @@ onMounted(() => {
       </div>
     </div>
 
+    <WalletCustomers />
     <div class="rounded-xl border border-border bg-card">
       <div class="space-y-4 p-6">
         <div class="flex items-center justify-between">

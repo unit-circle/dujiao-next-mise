@@ -2,6 +2,8 @@ package presenter
 
 import (
 	"github.com/dujiao-next/internal/shared/misequote"
+	"github.com/google/uuid"
+	"strings"
 	"time"
 
 	"github.com/dujiao-next/internal/shared/money"
@@ -31,25 +33,35 @@ func NewWalletAccountResp(a *walletdomain.Account) WalletAccountResp {
 
 // WalletTransactionResp 钱包流水响应
 type WalletTransactionResp struct {
-	ID           uint         `json:"id"`
-	Type         string       `json:"type"`
-	Direction    string       `json:"direction"`
-	Amount       money.Amount `json:"amount"`
-	BalanceAfter money.Amount `json:"balance_after"`
-	Remark       string       `json:"remark"`
-	CreatedAt    time.Time    `json:"created_at"`
+	ServiceOrderID string       `json:"service_order_id,omitempty"`
+	ID             uint         `json:"id"`
+	Type           string       `json:"type"`
+	Direction      string       `json:"direction"`
+	Amount         money.Amount `json:"amount"`
+	BalanceAfter   money.Amount `json:"balance_after"`
+	Remark         string       `json:"remark"`
+	CreatedAt      time.Time    `json:"created_at"`
 }
 
 // NewWalletTransactionResp 从 walletdomain.Transaction 构造响应
 func NewWalletTransactionResp(t *walletdomain.Transaction) WalletTransactionResp {
+	serviceOrder := ""
+	if (t.Type == "sms_pay" || t.Type == "sms_refund") && strings.HasPrefix(t.Reference, "sms:") {
+		raw := strings.TrimPrefix(t.Reference, "sms:")
+		raw = strings.TrimSuffix(strings.TrimSuffix(raw, ":pay"), ":refund")
+		if id, e := uuid.Parse(raw); e == nil {
+			serviceOrder = id.String()
+		}
+	}
 	return WalletTransactionResp{
-		ID:           t.ID,
-		Type:         t.Type,
-		Direction:    t.Direction,
-		Amount:       t.Amount,
-		BalanceAfter: t.BalanceAfter,
-		Remark:       misequote.PublicNote(t.Remark),
-		CreatedAt:    t.CreatedAt,
+		ServiceOrderID: serviceOrder,
+		ID:             t.ID,
+		Type:           t.Type,
+		Direction:      t.Direction,
+		Amount:         t.Amount,
+		BalanceAfter:   t.BalanceAfter,
+		Remark:         misequote.PublicNote(t.Remark),
+		CreatedAt:      t.CreatedAt,
 	}
 	// 排除：UserID、Currency、BalanceBefore、Reference、UpdatedAt
 }
