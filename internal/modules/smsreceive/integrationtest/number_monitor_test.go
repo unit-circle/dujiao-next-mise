@@ -1,0 +1,129 @@
+package integrationtest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/dujiao-next/internal/modules/smsreceive/contract"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAutomaticQuoteBoundsAndManualCountry(t *testing.T) {
+	f := setup(t, "10")
+	f.p.prices = []contract.NumberPrice{{CountryID: 12, PoolID: 7, CostUSD: "0.05"}, {CountryID: 39, PoolID: 4, CostUSD: "0.4"}, {CountryID: 52, PoolID: 5, CostUSD: "0.15"}, {CountryID: 53, PoolID: 6, CostUSD: "0.5"}}
+	q, e := f.s.QuoteNumber(context.Background(), 7, 0)
+	if e != nil || q.CountryID != 52 || q.PoolID != 5 || q.PriceCNY != "1.02" {
+		t.Fatal(q, e)
+	}
+	manual, e := f.s.QuoteNumber(context.Background(), 7, 12)
+	if e != nil || manual.PriceCNY != "0.34" {
+		t.Fatal(manual, e)
+	}
+	if f.p.calls.Load() != 0 {
+		t.Fatal("quoting purchased a number")
+	}
+	f.balance(t, "10")
+	f.p.prices = []contract.NumberPrice{{CountryID: 12, PoolID: 7, CostUSD: "0.05"}, {CountryID: 53, PoolID: 6, CostUSD: "0.442"}}
+	f.now = f.now.Add(31 * time.Second)
+	if _, e = f.s.QuoteNumber(context.Background(), 7, 0); !errors.Is(e, contract.ErrNotFound) {
+		t.Fatal("above cap accepted", e)
+	}
+	f.p.prices = []contract.NumberPrice{{CountryID: 39, PoolID: 4, CostUSD: "0.441"}}
+	f.now = f.now.Add(31 * time.Second)
+	q, e = f.s.QuoteNumber(context.Background(), 7, 0)
+	if e != nil || q.PriceCNY != "3.00" {
+		t.Fatal("cap boundary", q, e)
+	}
+	if _, e = f.s.QuoteNumber(context.Background(), 7, -1); !errors.Is(e, contract.ErrInvalid) {
+		t.Fatal(e)
+	}
+}
+
+func TestMonitorMatchesProviderAndChecksWithoutMovingMoney(t *testing.T) {
+	f := setup(t, "10")
+	o := f.buy(t)
+	report, e := f.s.MonitorNumbers(contract.NumberFilter{Search: "upstream-private"})
+	if e != nil || report.Total != 1 || report.StatusCounts["waiting"] != 1 {
+		t.Fatal(report, e)
+	}
+	row := report.Items[0]
+	if row.ID != o.ID || row.ProviderID != "upstream-private" || row.ActualCostUSD != "0.05" || row.CheckState != "matched" {
+		t.Fatal(row)
+	}
+	userJSON, _ := json.Marshal(o)
+	for _, private := range []string{"upstream-private", "actual_cost_usd", "quoted_cost_usd", "provider_status"} {
+		if strings.Contains(string(userJSON), private) {
+			t.Fatal("private provider data leaked", string(userJSON))
+		}
+	}
+	report, e = f.s.MonitorNumbers(contract.NumberFilter{Search: "wrong"})
+	if e != nil || report.Total != 0 {
+		t.Fatal(report, e)
+	}
+	report, e = f.s.MonitorNumbers(contract.NumberFilter{Status: "received"})
+	if e != nil || report.Total != 0 {
+		t.Fatal(report, e)
+	}
+	f.now = f.now.Add(31 * time.Second)
+	f.p.status = "refunded"
+	checked, e := f.s.AdminCheckNumber(context.Background(), 1, o.ID)
+	if e != nil || checked.CheckState != "mismatch" || checked.ProviderStatus != "refunded" || checked.Status != "waiting" {
+		t.Fatal(checked, e)
+	}
+	f.balance(t, "9.66")
+	if f.p.calls.Load() != 1 || f.p.cancels.Load() != 0 {
+		t.Fatal("admin check mutated provider")
+	}
+	count := f.p.checks.Load()
+	if _, e = f.s.AdminCheckNumber(context.Background(), 1, o.ID); e != nil {
+		t.Fatal(e)
+	}
+	if f.p.checks.Load() != count {
+		t.Fatal("repeated check not throttled")
+	}
+	f.now = f.now.Add(11 * time.Second)
+	f.p.checkErr = errors.New("fixture transport failure")
+	checked, e = f.s.AdminCheckNumber(context.Background(), 1, o.ID)
+	if e != nil || checked.CheckState != "unconfirmed" {
+		t.Fatal(checked, e)
+	}
+	if _, e = f.s.AdminCheckNumber(context.Background(), 0, o.ID); !errors.Is(e, contract.ErrInvalid) {
+		t.Fatal("missing admin accepted")
+	}
+	f.p.checkErr = nil
+	f.now = f.now.Add(31 * time.Second)
+	if _, e = f.s.RefreshNumber(context.Background(), 7, o.ID, false); e != nil {
+		t.Fatal(e)
+	}
+	f.balance(t, "10")
+	report, e = f.s.MonitorNumbers(contract.NumberFilter{Status: "refunded"})
+	if e != nil || report.Total != 1 || report.Items[0].CheckState != "matched" {
+		t.Fatal(report, e)
+	}
+}
+
+func TestCancellationLockRetriesAndRefundsOnlyOnce(t *testing.T) {
+	f := setup(t, "10")
+	o := f.buy(t)
+	f.p.cancelErr = errors.New("temporarily locked")
+	v, e := f.s.RefreshNumber(context.Background(), 7, o.ID, true)
+	if e != nil || !v.CancelRequested || v.Status != "waiting" || v.ProviderError == "" {
+		t.Fatal(v, e)
+	}
+	f.balance(t, "9.66")
+	f.p.cancelErr = nil
+	f.now = f.now.Add(31 * time.Second)
+	if e = f.s.ReconcileNumbers(context.Background(), 20); e != nil {
+		t.Fatal(e)
+	}
+	f.balance(t, "10")
+	if _, e = f.s.RefreshNumber(context.Background(), 7, o.ID, true); e != nil {
+		t.Fatal(e)
+	}
+	f.balance(t, "10")
+	if f.p.cancels.Load() != 2 || f.p.calls.Load() != 1 {
+		t.Fatal("extra upstream operations")
+	}
+}

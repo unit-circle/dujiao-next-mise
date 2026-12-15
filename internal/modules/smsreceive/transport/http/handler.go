@@ -43,6 +43,7 @@ func (h *Handler) RegisterUser(group *gin.RouterGroup) {
 func (h *Handler) RegisterAdmin(group *gin.RouterGroup) {
 	g := group.Group("/sms-receive")
 	g.GET("/numbers", h.AdminNumberOrders)
+	g.POST("/numbers/:id/check", h.AdminCheckNumber)
 	g.GET("/settings", h.Settings)
 	g.PUT("/settings", h.UpdateSettings)
 	g.POST("/test", h.TestConnection)

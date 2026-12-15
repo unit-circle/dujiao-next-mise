@@ -66,7 +66,7 @@ func TestPurchaseWireContractAndDefinitiveFailures(t *testing.T) {
 func TestCheckAndCancelNeverInferRefundFromSuccessAlone(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{{`{"success":1,"action":"refunded"}`, "refunded"}, {`{"success":1,"action":"archived"}`, "archived"}, {`{"success":1}`, ""}, {`{"success":0}`, ""}} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/sms/cancel" {
+			if r.URL.Path != "/sms/cancel" && r.URL.Path != "/sms/check" {
 				t.Error("wrong path")
 			}
 			w.Write([]byte(tc.body))

@@ -154,6 +154,7 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/sms-receive/smspool/test", Action: "POST"},
 				{Object: "/admin/sms-receive/smspool/prices", Action: "GET"},
 				{Object: "/admin/sms-receive/numbers", Action: "GET"},
+				{Object: "/admin/sms-receive/numbers/:id/check", Action: "POST"},
 				{Object: "/admin/sms-receive/leases", Action: "GET"},
 				{Object: "/admin/sms-receive/logs", Action: "GET"},
 				{Object: "/admin/sms-receive/orders/:id/revoke", Action: "POST"},

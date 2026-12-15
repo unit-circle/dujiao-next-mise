@@ -2360,10 +2360,10 @@
     "copied": "Copied",
     "waiting": "{seconds}s remaining · updates every 10s",
     "confirming": "Confirming the upstream result. Do not purchase again.",
-    "cancelPending": "Cancellation requested. Waiting for refund confirmation; an SMS may still arrive.",
+    "cancelPending": "Cancellation pending: waiting for the provider to allow cancellation and confirm the refund. Please do not place another order.",
     "refunded": "¥{amount} returned to your site wallet. Request and confirm a new quote to change numbers.",
     "review": "The upstream result needs verification. Contact site support with this order ID. Do not purchase again.",
-    "cancel": "Cancel / change number",
+    "cancel": "Cancel number and request refund",
     "cancelHint": "Cancel this number first. Once the supplier confirms no SMS and a refund, the item amount returns to your site wallet. A new number requires a new quote and confirmation.",
     "confirmCancel": "Confirm cancellation",
     "keep": "Keep waiting",
@@ -2407,6 +2407,10 @@
     "cancelPaymentHint": "Cancel this order without allocating a number. If payment has already arrived, it will be verified and refunded to your site wallet.",
     "cancelled": "Order cancelled without allocating a number. If you paid, refresh to check payment and refund records.",
     "refundPending": "Refund confirmed and being credited to your site wallet. Do not purchase again yet.",
-    "openDelivery": "View number, SMS code and refund progress"
+    "openDelivery": "View number, SMS code and refund progress",
+    "autoSelect": "Automatic (¥1–¥3, any country)",
+    "autoHint": "Without a country selection, find the lowest quote from ¥1 up to ¥3. Quotes do not guarantee stock. Confirm the country and amount before paying, or select a country manually.",
+    "autoUnavailable": "No quotes between ¥1 and ¥3 are available. Select a country manually or refresh later.",
+    "cancelAvailability": "If you no longer need a number, request cancellation before a code arrives. The provider may temporarily lock cancellation; processing will continue."
   }
 }

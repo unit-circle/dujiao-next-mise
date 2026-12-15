@@ -39,9 +39,12 @@ async function run(fn: () => Promise<void>) {
   finally { if (!disposed) busy.value = false }
 }
 async function getQuote() {
-  if (!country.value) return
+  const chosen = country.value
   quote.value = null; agreed.value = false
-  await run(async () => { const { data } = await smsPoolAPI.quote(Number(country.value)); if (!disposed) quote.value = data.data })
+  await run(async () => {
+    try { const { data } = await smsPoolAPI.quote(Number(chosen)); if (!disposed && country.value === chosen) quote.value = data.data }
+    catch (e: any) { if (!chosen && e?.statusCode === 404) throw new Error(t('smsPool.autoUnavailable')); throw e }
+  })
 }
 async function buy() {
   if (!canBuy.value || !quote.value) return
@@ -87,6 +90,7 @@ onMounted(async () => {
   catch (e: any) { if (!disposed) catalogError.value = e?.message || t('smsPool.failed') }
   if (disposed) return
   loading.value = false
+  if (!active.value && !error.value && !catalogError.value) await getQuote()
   timer = setInterval(() => { now.value = Date.now() }, 1000)
   poll = setInterval(() => { if (!document.hidden && !busy.value && (active.value || (selected.value && !terminal(selected.value)))) void refresh() }, 10000)
 })
@@ -104,9 +108,10 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearInterval(poll) }
       <section class="rounded-2xl border bg-card p-5 sm:p-6 space-y-4" :class="selected ? 'order-2 lg:order-1' : ''">
         <h2 class="text-lg font-semibold">{{ t('smsPool.choose') }}</h2>
         <p v-if="catalogError" role="status" class="text-sm text-muted-foreground">{{ catalogError }}</p>
-        <label class="grid gap-2 text-sm">{{ t('smsPool.country') }}<select v-model="country" :disabled="busy || loading || !!active" class="w-full rounded-lg border bg-background px-3 py-3"><option value="">{{ t('smsPool.selectCountry') }}</option><option v-for="row in countries" :key="row.id" :value="String(row.id)">{{ countryName(row) }} ({{ row.code }})</option></select></label>
-        <Button variant="outline" :disabled="busy || loading || !country || !!active" @click="getQuote">{{ t('smsPool.getQuote') }}</Button>
-        <div v-if="quote" class="rounded-xl bg-primary/5 border p-4 space-y-2"><div class="flex justify-between items-center gap-3"><span>{{ t('smsPool.finalPrice') }}</span><strong class="text-3xl">¥{{ quote.price_cny }}</strong></div><p class="text-sm text-muted-foreground">{{ quoteLeft > 0 ? t('smsPool.quoteTTL', { seconds: quoteLeft }) : t('smsPool.quoteExpired') }}</p></div>
+        <label class="grid gap-2 text-sm">{{ t('smsPool.country') }}<select v-model="country" :disabled="busy || loading || !!active" class="w-full rounded-lg border bg-background px-3 py-3"><option value="">{{ t('smsPool.autoSelect') }}</option><option v-for="row in countries" :key="row.id" :value="String(row.id)">{{ countryName(row) }} ({{ row.code }})</option></select></label>
+        <Button variant="outline" :disabled="busy || loading || !!active" @click="getQuote">{{ t('smsPool.getQuote') }}</Button>
+        <p class="text-xs text-muted-foreground">{{ t('smsPool.autoHint') }}</p>
+        <div v-if="quote" class="rounded-xl bg-primary/5 border p-4 space-y-2"><p class="text-sm font-medium">{{ countryName(quote) }} · {{ quote.country_code }}</p><div class="flex justify-between items-center gap-3"><span>{{ t('smsPool.finalPrice') }}</span><strong class="text-3xl">¥{{ quote.price_cny }}</strong></div><p class="text-sm text-muted-foreground">{{ quoteLeft > 0 ? t('smsPool.quoteTTL', { seconds: quoteLeft }) : t('smsPool.quoteExpired') }}</p></div>
         <p class="text-xs leading-relaxed text-muted-foreground">{{ t('smsPool.quoteHint') }}</p>
         <fieldset class="space-y-2"><legend class="text-sm font-medium">{{ t('smsPool.paymentMethod') }}</legend><div class="grid grid-cols-3 gap-2"><label v-for="method in methods" :key="method" class="rounded-lg border p-3 text-center cursor-pointer text-sm" :class="paymentMethod === method ? 'border-primary bg-primary/5' : ''"><input v-model="paymentMethod" type="radio" name="sms-payment-method" :value="method" :disabled="busy || !!active" class="sr-only" /><span>{{ t(`smsPool.methods.${method}`) }}</span></label></div></fieldset>
         <label class="flex items-start gap-2 text-sm leading-relaxed"><input v-model="agreed" type="checkbox" class="mt-1" :disabled="busy || !quote" />{{ t('smsPool.agree') }}</label>
@@ -126,11 +131,11 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearInterval(poll) }
           <div class="rounded-xl bg-muted/40 p-4"><p class="text-xs text-muted-foreground mb-2">{{ t('smsPool.phone') }}</p><div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-2xl font-mono break-all">{{ selected.phone || '—' }}</strong><Button size="sm" variant="outline" :disabled="!selected.phone" @click="copy(selected.phone, 'phone')">{{ t(copied === 'phone' ? 'smsPool.copied' : 'smsPool.copy') }}</Button></div></div>
           <div class="rounded-xl border border-primary/30 p-4"><p class="text-xs text-muted-foreground mb-2">{{ t('smsPool.code') }}</p><div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-2xl font-mono break-all">{{ selected.sms_code || '—' }}</strong><Button size="sm" variant="outline" :disabled="!selected.sms_code" @click="copy(selected.sms_code, 'code')">{{ t(copied === 'code' ? 'smsPool.copied' : 'smsPool.copy') }}</Button></div><p v-if="selected.full_sms" class="mt-3 text-sm break-words whitespace-pre-wrap">{{ selected.full_sms }}</p></div>
           <p v-if="!terminal(selected) && selected.status !== 'pending_payment' && selected.status !== 'refund_pending'" class="text-sm text-muted-foreground">{{ selected.expires_at && seconds(selected.expires_at) > 0 ? t('smsPool.waiting', { seconds: seconds(selected.expires_at) }) : t('smsPool.confirming') }}</p>
-          <p v-if="selected.cancel_requested && !terminal(selected) && selected.status !== 'pending_payment'" class="text-sm">{{ t('smsPool.cancelPending') }}</p>
+          <p v-if="selected.cancel_requested && !terminal(selected) && selected.status !== 'pending_payment'" role="status" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{{ t('smsPool.cancelPending') }}</p>
           <p v-if="selected.status === 'refunded'" class="text-sm">{{ t('smsPool.refunded', { amount: selected.price_cny }) }}</p>
           <p v-if="selected.status === 'manual_review' || selected.status === 'code_pending'" class="text-sm">{{ t('smsPool.review') }}</p>
           <template v-if="!terminal(selected) && selected.status !== 'code_pending' && selected.status !== 'refund_pending' && !selected.cancel_requested">
-            <Button v-if="!cancelConfirm" variant="outline" :disabled="busy" @click="cancelConfirm = true">{{ t(selected.status === 'pending_payment' ? 'smsPool.cancelPayment' : 'smsPool.cancel') }}</Button>
+            <p class="text-xs text-muted-foreground">{{ t('smsPool.cancelAvailability') }}</p><Button v-if="!cancelConfirm" variant="outline" class="w-full" :disabled="busy" @click="cancelConfirm = true">{{ t(selected.status === 'pending_payment' ? 'smsPool.cancelPayment' : 'smsPool.cancel') }}</Button>
             <div v-else class="rounded-lg border p-3 text-sm space-y-3"><p>{{ t(selected.status === 'pending_payment' ? 'smsPool.cancelPaymentHint' : 'smsPool.cancelHint') }}</p><div class="flex flex-wrap gap-2"><Button :disabled="busy" @click="cancel">{{ t('smsPool.confirmCancel') }}</Button><Button variant="outline" :disabled="busy" @click="cancelConfirm = false">{{ t('smsPool.keep') }}</Button></div></div>
           </template>
         </template>

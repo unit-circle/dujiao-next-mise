@@ -81,7 +81,7 @@ func (s *Service) numberPrices(ctx context.Context) ([]contract.NumberPrice, *do
 	return append([]contract.NumberPrice(nil), s.prices...), cfg, nil
 }
 func (s *Service) QuoteNumber(ctx context.Context, user uint, country int) (*domain.NumberQuote, error) {
-	if user == 0 || country <= 0 {
+	if user == 0 || country < 0 {
 		return nil, contract.ErrInvalid
 	}
 	store, err := s.numberStore()
@@ -95,18 +95,28 @@ func (s *Service) QuoteNumber(ctx context.Context, user uint, country int) (*dom
 	var best *contract.NumberPrice
 	for i := range prices {
 		p := &prices[i]
-		if p.CountryID != country {
+		if country != 0 && p.CountryID != country {
 			continue
 		}
 		cost, e := pricingDecimal(p.CostUSD, false, 1000000)
 		if e != nil {
 			return nil, contract.ErrUpstream
 		}
+		if country == 0 {
+			retail, err := RetailPrice(p.CostUSD, cfg.SMSPoolExchangeRate, cfg.SMSPoolMarkupCNY)
+			if err != nil {
+				return nil, contract.ErrUpstream
+			}
+			price := decimal.RequireFromString(retail)
+			if price.LessThan(decimal.NewFromInt(1)) || price.GreaterThan(decimal.NewFromInt(3)) {
+				continue
+			}
+		}
 		if best == nil {
 			best = p
 		} else {
 			prev, _ := decimal.NewFromString(best.CostUSD)
-			if cost.LessThan(prev) {
+			if cost.LessThan(prev) || (cost.Equal(prev) && (p.CountryID < best.CountryID || (p.CountryID == best.CountryID && p.PoolID < best.PoolID))) {
 				best = p
 			}
 		}
@@ -118,7 +128,7 @@ func (s *Service) QuoteNumber(ctx context.Context, user uint, country int) (*dom
 	if err != nil {
 		return nil, err
 	}
-	q := &domain.NumberQuote{ID: uuid.NewString(), UserID: user, CountryID: country, CountryName: best.CountryName, CountryCode: best.CountryCode, PoolID: best.PoolID, CostUSD: best.CostUSD, ExchangeRate: cfg.SMSPoolExchangeRate, MarkupCNY: cfg.SMSPoolMarkupCNY, PriceCNY: retail, CreatedAt: s.now(), ExpiresAt: s.now().Add(time.Minute)}
+	q := &domain.NumberQuote{ID: uuid.NewString(), UserID: user, CountryID: best.CountryID, CountryName: best.CountryName, CountryCode: best.CountryCode, PoolID: best.PoolID, CostUSD: best.CostUSD, ExchangeRate: cfg.SMSPoolExchangeRate, MarkupCNY: cfg.SMSPoolMarkupCNY, PriceCNY: retail, CreatedAt: s.now(), ExpiresAt: s.now().Add(time.Minute)}
 	return q, store.CreateNumberQuote(q)
 }
 func (s *Service) BuyNumber(ctx context.Context, user uint, quote string) (*domain.NumberOrder, error) {
@@ -345,7 +355,11 @@ func (s *Service) RefreshNumber(ctx context.Context, user uint, id string, cance
 		current.UpdatedAt = s.now()
 		current.NextPollAt = s.now().Add(10 * time.Second)
 		refund := false
+		checkedAt := s.now()
+		current.ProviderCheckedAt = &checkedAt
+		current.ProviderError = ""
 		if callErr != nil {
+			current.ProviderError = "upstream_unconfirmed"
 			var rejected *contract.RejectedPurchase
 			if order.ProviderID == "" && errors.As(callErr, &rejected) && (!previouslyAttempted || rejected.Replay) {
 				refund = true
@@ -360,11 +374,14 @@ func (s *Service) RefreshNumber(ctx context.Context, user uint, id string, cance
 				}
 			}
 		} else if purchased != nil {
+			current.ActualCostUSD = purchased.CostUSD
+			current.ProviderStatus = "waiting"
 			current.ProviderID = purchased.ID
 			current.Phone = purchased.Phone
 			current.ExpiresAt = &purchased.ExpiresAt
 			current.Status = "waiting"
 		} else if status != nil {
+			current.ProviderStatus = status.Status
 			switch status.Status {
 			case "received":
 				current.Status = "received"
@@ -374,8 +391,10 @@ func (s *Service) RefreshNumber(ctx context.Context, user uint, id string, cance
 				refund = true
 			case "waiting":
 				if action == "refunded" {
+					current.ProviderStatus = "refunded"
 					refund = true
 				} else if action == "archived" {
+					current.ProviderStatus = "received"
 					current.Status = "code_pending"
 					current.CancelRequested = false
 				}

@@ -123,8 +123,23 @@ func (c *Client) Cancel(ctx context.Context, id string) (string, error) {
 	if err := c.read(ctx, "/sms/cancel", url.Values{"orderid": {id}}, true, &v); err != nil {
 		return "", err
 	}
-	if v.Success != 1 || (v.Action != "refunded" && v.Action != "archived") {
+	if v.Success != 1 {
 		return "", failure("cancel_unconfirmed", 200)
 	}
-	return v.Action, nil
+	if v.Action == "refunded" || v.Action == "archived" {
+		return v.Action, nil
+	}
+	// Older responses only contain success/message. Verify the resulting state;
+	// never infer a refund from a successful request or a free-form message.
+	status, err := c.Check(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if status.Status == "refunded" {
+		return "refunded", nil
+	}
+	if status.Status == "received" {
+		return "archived", nil
+	}
+	return "", failure("cancel_unconfirmed", 200)
 }

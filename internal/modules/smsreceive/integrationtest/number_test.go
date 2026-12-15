@@ -30,17 +30,22 @@ import (
 )
 
 type supplier struct {
-	calls    atomic.Int32
-	checks   atomic.Int32
-	cancels  atomic.Int32
-	purchase func(contract.NumberPurchase) (*contract.NumberResult, error)
-	status   string
-	action   string
+	prices              []contract.NumberPrice
+	checkErr, cancelErr error
+	calls               atomic.Int32
+	checks              atomic.Int32
+	cancels             atomic.Int32
+	purchase            func(contract.NumberPurchase) (*contract.NumberResult, error)
+	status              string
+	action              string
 }
 
 func (*supplier) Balance(context.Context) (string, error)                     { return "5.16", nil }
 func (*supplier) Countries(context.Context) ([]contract.NumberCountry, error) { return nil, nil }
-func (*supplier) Prices(context.Context) ([]contract.NumberPrice, error) {
+func (p *supplier) Prices(context.Context) ([]contract.NumberPrice, error) {
+	if p.prices != nil {
+		return p.prices, nil
+	}
 	return []contract.NumberPrice{{CountryID: 12, CountryName: "Philippines", CountryCode: "PH", PoolID: 7, CostUSD: "0.05"}, {CountryID: 12, CountryName: "Philippines", CountryCode: "PH", PoolID: 3, CostUSD: "0.20"}}, nil
 }
 func (p *supplier) Purchase(_ context.Context, in contract.NumberPurchase) (*contract.NumberResult, error) {
@@ -52,10 +57,16 @@ func (p *supplier) Purchase(_ context.Context, in contract.NumberPurchase) (*con
 }
 func (p *supplier) Check(context.Context, string) (*contract.NumberStatus, error) {
 	p.checks.Add(1)
+	if p.checkErr != nil {
+		return nil, p.checkErr
+	}
 	return &contract.NumberStatus{Status: p.status, SMSCode: "123456", FullSMS: "Synthetic message"}, nil
 }
 func (p *supplier) Cancel(context.Context, string) (string, error) {
 	p.cancels.Add(1)
+	if p.cancelErr != nil {
+		return "", p.cancelErr
+	}
 	return p.action, nil
 }
 

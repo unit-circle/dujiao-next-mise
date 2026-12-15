@@ -69,8 +69,17 @@ func (h *Handler) NumberOrders(c *gin.Context) {
 func (h *Handler) AdminNumberOrders(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	f := filter(c)
-	v, n, e := h.service.ListNumbers(f.UserID, f.Page, f.PageSize)
-	page(c, v, n, f, e)
+	v, e := h.service.MonitorNumbers(contract.NumberFilter{UserID: f.UserID, Page: f.Page, PageSize: f.PageSize, Status: c.Query("status"), Search: c.Query("search")})
+	reply(c, v, e)
+}
+func (h *Handler) AdminCheckNumber(c *gin.Context) {
+	admin, ok := ginutil.GetAdminID(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	v, e := h.service.AdminCheckNumber(c.Request.Context(), admin, c.Param("id"))
+	reply(c, v, e)
 }
 func (h *Handler) RefreshNumber(c *gin.Context) { h.numberControl(c, false) }
 func (h *Handler) CancelNumber(c *gin.Context)  { h.numberControl(c, true) }
