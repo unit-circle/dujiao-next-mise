@@ -1,6 +1,8 @@
 package directquotehttp
 
 import (
+	"errors"
+	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
@@ -10,6 +12,35 @@ import (
 )
 
 type DirectQuoteHandler struct{ quotes ordercontract.DirectQuotes }
+
+func respondDirectError(c *gin.Context, err error) {
+	rules := []struct {
+		target error
+		key    string
+	}{
+		{couponcontract.ErrInvalid, "error.coupon_invalid"},
+		{couponcontract.ErrNotFound, "error.coupon_not_found"},
+		{couponcontract.ErrInactive, "error.coupon_inactive"},
+		{couponcontract.ErrNotStarted, "error.coupon_not_started"},
+		{couponcontract.ErrExpired, "error.coupon_expired"},
+		{couponcontract.ErrUsageLimit, "error.coupon_usage_limit"},
+		{couponcontract.ErrPerUserLimit, "error.coupon_per_user_limit"},
+		{couponcontract.ErrMinAmount, "error.coupon_min_amount"},
+		{couponcontract.ErrScopeInvalid, "error.coupon_scope_invalid"},
+		{couponcontract.ErrPaymentRoleNotAllowed, "error.coupon_payment_role_not_allowed"},
+		{couponcontract.ErrPaymentRoleGuestOnly, "error.coupon_payment_role_guest_only"},
+		{couponcontract.ErrPaymentRoleMemberOnly, "error.coupon_payment_role_member_only"},
+		{couponcontract.ErrMemberLevelNotAllowed, "error.coupon_member_level_not_allowed"},
+		{couponcontract.ErrWholesaleDisabled, "error.coupon_wholesale_disabled"},
+	}
+	for _, rule := range rules {
+		if errors.Is(err, rule.target) {
+			ginutil.RespondError(c, 400, rule.key, nil)
+			return
+		}
+	}
+	ginutil.RespondError(c, 400, "error.mise_quote", nil)
+}
 
 func NewDirectQuoteHandler(q ordercontract.DirectQuotes) *DirectQuoteHandler {
 	return &DirectQuoteHandler{quotes: q}
@@ -50,7 +81,7 @@ func (h *DirectQuoteHandler) Create(c *gin.Context) {
 	}
 	r, err := h.quotes.Create(c.Request.Context(), uid, input)
 	if err != nil {
-		ginutil.RespondError(c, 400, "error.mise_quote", nil)
+		respondDirectError(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -67,7 +98,7 @@ func (h *DirectQuoteHandler) Status(c *gin.Context) {
 	}
 	r, err := h.quotes.Status(c.Request.Context(), uid, c.Param("ticket"))
 	if err != nil {
-		ginutil.RespondError(c, 400, "error.mise_quote", nil)
+		respondDirectError(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -84,7 +115,7 @@ func (h *DirectQuoteHandler) Order(c *gin.Context) {
 	}
 	o, err := h.quotes.Order(c.Request.Context(), uid, c.Param("ticket"), c.ClientIP())
 	if err != nil {
-		ginutil.RespondError(c, 400, "error.mise_quote", nil)
+		respondDirectError(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")

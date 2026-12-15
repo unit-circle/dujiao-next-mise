@@ -3,6 +3,7 @@ package application
 import (
 	"errors"
 	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
+	couponapp "github.com/dujiao-next/internal/modules/coupon/application"
 	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
 	"strconv"
 	"strings"
@@ -882,7 +883,7 @@ func (s *OrderService) CreateMiseOrder(binding misequote.Binding, clientIP strin
 		}
 		return old, nil
 	}
-	result, err := s.createOrder(orderCreateParams{AccountTeamID: binding.AccountTeamID, UserID: binding.UserID, ClientIP: clientIP, Items: []CreateOrderItem{{ProductID: binding.ProductID, SKUID: binding.SKUID, Quantity: 1}}, MiseBinding: &binding})
+	result, err := s.createOrder(orderCreateParams{CouponCode: binding.CouponCode, AccountTeamID: binding.AccountTeamID, UserID: binding.UserID, ClientIP: clientIP, Items: []CreateOrderItem{{ProductID: binding.ProductID, SKUID: binding.SKUID, Quantity: 1}}, MiseBinding: &binding})
 	if err != nil {
 		// A simultaneous retry may have committed the unique quote order first.
 		if old, readErr := s.orderStore.GetByOrderNoAndUser(binding.OrderNo(), binding.UserID); readErr == nil && old != nil && old.AccountTeamID == binding.AccountTeamID {
@@ -962,5 +963,57 @@ func (s *OrderService) buildMiseOrder(input orderCreateParams) (*orderBuildResul
 	if custom {
 		item.SKUSnapshotJSON["spec_values"] = jsonmap.JSON{"Codex": strconv.Itoa(b.Quote.CodexCredits)}
 	}
-	return &orderBuildResult{Plans: []childOrderPlan{{Product: p, SKU: sku, Item: item, TotalAmount: price, Currency: "CNY"}}, OrderItems: []orderdomain.OrderItem{item}, OriginalAmount: price, TotalAmount: price, Currency: "CNY"}, nil
+	result := &orderBuildResult{Plans: []childOrderPlan{{Product: p, SKU: sku, Item: item, TotalAmount: price, Currency: "CNY"}}, OrderItems: []orderdomain.OrderItem{item}, OriginalAmount: price, TotalAmount: price, Currency: "CNY"}
+	if err := s.applyMiseCoupon(result, input); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// PreviewMiseOrder uses the same price and coupon rules as order creation,
+// without reserving coupon usage, inventory or money.
+func (s *OrderService) PreviewMiseOrder(binding misequote.Binding) (*ordercontract.DirectQuoteResult, error) {
+	result, err := s.buildMiseOrder(orderCreateParams{UserID: binding.UserID, CouponCode: binding.CouponCode, MiseBinding: &binding})
+	if err != nil {
+		return nil, err
+	}
+	return &ordercontract.DirectQuoteResult{Amount: result.TotalAmount.StringFixed(2), OriginalAmount: result.OriginalAmount.StringFixed(2), DiscountAmount: result.DiscountAmount.StringFixed(2)}, nil
+}
+
+func (s *OrderService) applyMiseCoupon(result *orderBuildResult, input orderCreateParams) error {
+	code := strings.TrimSpace(input.CouponCode)
+	if code == "" {
+		return nil
+	}
+	if len(code) > 128 || s.couponRepo == nil || s.couponUsageRepo == nil {
+		return couponcontract.ErrInvalid
+	}
+	var level uint
+	if s.userRepo != nil {
+		user, err := s.userRepo.GetByID(input.UserID)
+		if err != nil {
+			return err
+		}
+		if user != nil {
+			level = user.MemberLevelID
+		}
+	}
+	item := result.Plans[0].Item
+	discount, coupon, err := couponapp.NewService(s.couponRepo, s.couponUsageRepo).ApplyCoupon(money.FromDecimal(result.OriginalAmount), code, input.UserID,
+		[]couponcontract.EligibilityItem{{ProductID: item.ProductID, SKUID: item.SKUID, Quantity: 1, TotalPrice: item.TotalPrice}}, false, level)
+	if err != nil {
+		return err
+	}
+	if err := applyCouponDiscountToItems(result.Plans, coupon, discount.Decimal.Round(2)); err != nil {
+		return err
+	}
+	result.DiscountAmount = result.Plans[0].CouponDiscount
+	result.TotalAmount = result.OriginalAmount.Sub(result.DiscountAmount).Round(2)
+	if !result.TotalAmount.GreaterThan(decimal.Zero) {
+		return ErrInvalidOrderAmount
+	}
+	result.AppliedCoupon = coupon
+	result.Plans[0].Item.CouponDiscount = money.FromDecimal(result.DiscountAmount)
+	result.OrderItems[0] = result.Plans[0].Item
+	return nil
 }

@@ -37,3 +37,18 @@ func TestPublicQuotesAndDeliveryExposeOnlyCustomerFields(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicFieldsPreserveConditionalAddressSchema(t *testing.T) {
+	var fields []ordercontract.QuoteField
+	if err := json.Unmarshal([]byte(`[{"key":"billing_address","type":"select","control":"segmented","options":["Default","Custom"],"optionLabels":["默认","自定义"],"defaultValue":"Default"},{"key":"billing_city","type":"text","showWhen":{"key":"billing_address","value":"Custom"}}]`), &fields); err != nil {
+		t.Fatal(err)
+	}
+	out, ok := publicFields(fields)
+	if !ok || out[0].DefaultValue != "Default" || out[0].Control != "segmented" || out[0].OptionLabels[1] != "自定义" || out[1].ShowWhen == nil || out[1].ShowWhen.Value != "Custom" {
+		t.Fatal("conditional field metadata lost")
+	}
+	fields[1].ShowWhen.Key = "missing"
+	if _, ok = publicFields(fields); ok {
+		t.Fatal("unknown dependency accepted")
+	}
+}

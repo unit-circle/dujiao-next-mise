@@ -11,6 +11,7 @@ import (
 
 // Binding contains only server-verified, non-secret purchase data.
 type Binding struct {
+	CouponCode string `json:"coupon_code,omitempty"`
 	// Opt in only on the first insert of a new server-side quote binding.
 	// Existing bindings, including new callbacks for old orders, remain manual.
 	AutoRefundOnRelease bool   `json:"auto_refund_on_release,omitempty"`

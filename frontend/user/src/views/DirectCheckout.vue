@@ -18,6 +18,7 @@ import DeliveryNote from '../components/DeliveryNote.vue'
 import MisePaymentPanel from '../components/MisePaymentPanel.vue'
 import PaymentAmountBreakdown from '../components/payment/PaymentAmountBreakdown.vue'
 import { isMiseCatalogSku, isMiseProduct, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, MISE_CODEX_ANCHOR_SKU, miseCodexQuantity, miseCodexFixedSku, miseCodeSku, miseUpgradeSku, miseUpgradeTier, querySku } from '../utils/miseSelection'
+import { directFieldDefaults, visibleDirectFields, directFieldSubmission, directErrorMessage } from '../utils/directFields'
 import { submittedAccountEmail } from '../utils/submittedAccount'
 
 const { copy } = useCheckoutCopy()
@@ -34,6 +35,8 @@ const selectedSku = ref<any>(null)
 const fields = ref<QuoteField[]>([])
 const inputs = reactive<Record<string, string>>({})
 const consent = ref(false)
+const couponCode = ref('')
+const visibleFields = computed(() => visibleDirectFields(fields.value, inputs))
 const loading = ref(true)
 const available = ref(false)
 const busy = ref(false)
@@ -47,6 +50,8 @@ const targetAccountExpiresAt = ref(0)
 const quotedCreditsQuantity = ref<number | null>(null)
 type VerifiedQuote = {
   amount: string
+  original_amount?: string
+  discount_amount?: string
   currency: string
   expires_at: string
   account_mask?: string
@@ -105,7 +110,10 @@ let requestExpiry = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 const clockTimer = setInterval(() => { now.value = Date.now() }, 1000)
 
-function clearInputs() { for (const key of Object.keys(inputs)) delete inputs[key] }
+function clearInputs() {
+  for (const key of Object.keys(inputs)) delete inputs[key]
+  Object.assign(inputs, directFieldDefaults(fields.value))
+}
 function clearTargetAccount() {
   targetAccount.value = ''
   targetAccountOrderNo.value = ''
@@ -116,6 +124,7 @@ function reset(preserveAccountForOrder = '') {
   clearTimeout(pollTimer)
   clearInputs()
   consent.value = false
+  couponCode.value = ''
   quote.value = null
   ticket.value = ''
   requestExpiry = 0
@@ -130,9 +139,14 @@ function reset(preserveAccountForOrder = '') {
 }
 function fieldLabel(field: QuoteField) {
   if (field.key === 'session') return t('mise.fieldSession')
-  if (field.key === 'billing_name') return t('mise.fieldBillingName')
+  const billingLabels: Record<string, string> = { billing_name: 'fieldBillingName', billing_address: 'fieldBillingAddress', billing_line1: 'fieldBillingLine1', billing_line2: 'fieldBillingLine2', billing_city: 'fieldBillingCity', billing_state: 'fieldBillingState', billing_postal_code: 'fieldBillingPostalCode', billing_country: 'fieldBillingCountry' }
+  if (billingLabels[field.key]) return t(`mise.${billingLabels[field.key]}`)
   if (field.key === 'codex_credits_quantity') return t('mise.codexCreditsQuantity')
   return field.label
+}
+function optionLabel(field: QuoteField, option: string, index: number) {
+  if (field.key === 'billing_address' && (option === 'Default' || option === 'Custom')) return t(`mise.billing${option}`)
+  return field.optionLabels?.[index] || option
 }
 async function load() {
   reset()
@@ -157,6 +171,7 @@ async function load() {
     if (!options.data.data?.available || !Array.isArray(options.data.data.fields) || !options.data.data.fields.length) throw new Error('Unavailable delivery')
     if (customCredits.value && !options.data.data.fields.some((field: QuoteField) => field.key === 'codex_credits_quantity' && field.type === 'integer_step')) throw new Error('Unavailable custom credits')
     fields.value = options.data.data.fields
+    clearInputs()
     available.value = true
   } catch { if (stamp === generation && !orderNo.value) error.value = t('mise.unavailable') }
   finally { if (stamp === generation) loading.value = false }
@@ -189,13 +204,13 @@ async function poll(stamp: number) {
     } else {
       clearTargetAccount()
     }
-  } catch {
+  } catch (failure) {
     if (stamp !== generation) return
     clearTargetAccount()
     if (requestExpired()) {
       state.value = 'expired'
     } else {
-      error.value = t('mise.quoteError')
+      error.value = directErrorMessage(failure, t('mise.quoteError'))
       state.value = 'form'
     }
   }
@@ -213,7 +228,8 @@ async function requestQuote() {
   try {
     const response = await directQuoteAPI.create({
       ...(upgrade.value ? { upgrade_tier: upgradeTier.value! } : { sku_code: customCredits.value ? MISE_CODEX_CUSTOM_SKU : String(selectedSku.value.sku_code) }),
-      inputs: { ...inputs }, consent: consent.value,
+      inputs: directFieldSubmission(fields.value, inputs), consent: consent.value,
+      coupon_code: couponCode.value.trim() || undefined,
       account_team_id: team.purchaseTeamID || undefined,
     })
     if (stamp !== generation) return
@@ -224,7 +240,7 @@ async function requestQuote() {
     if (customCredits.value) quotedCreditsQuantity.value = miseCodexQuantity(response.data.data.codex_credits_quantity) ?? submittedCredits
     state.value = 'pending'
     void poll(stamp)
-  } catch { if (stamp === generation) error.value = t('mise.quoteError') }
+  } catch (failure) { if (stamp === generation) error.value = directErrorMessage(failure, t('mise.quoteError')) }
   finally { if (stamp === generation) { clearInputs(); busy.value = false } }
 }
 async function confirmOrder() {
@@ -243,7 +259,7 @@ async function confirmOrder() {
     await router.replace({ path: route.path, query: { sku: skuCode.value, order_no: createdOrderNo } })
     if (stamp !== generation) return
     reset(createdOrderNo)
-  } catch { if (stamp === generation) { targetAccountOrderNo.value = ''; error.value = t('mise.orderError') } }
+  } catch (failure) { if (stamp === generation) { targetAccountOrderNo.value = ''; error.value = directErrorMessage(failure, t('mise.orderError')) } }
   finally { if (stamp === generation) busy.value = false }
 }
 watch([() => route.params.slug, () => querySku(route.query.sku)], () => {
@@ -280,18 +296,29 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
           <button v-if="!loading && !available && !orderNo" type="button" class="mise-secondary" @click="load">{{ t('mise.retryOptions') }}</button>
           <form v-if="!loading && available" @submit.prevent="requestQuote" autocomplete="off">
             <fieldset :disabled="Boolean(orderNo) || state !== 'form' || busy">
-              <label v-for="(field, index) in fields" :key="field.key" class="mise-field">
-                <span>{{ fieldLabel(field) }} <small v-if="field.optional">{{ t('mise.optional') }}</small></span>
+              <div v-for="(field, index) in visibleFields" :key="field.key" class="mise-field">
+                <label :for="`mise-input-${field.key}`" :id="`mise-label-${field.key}`">{{ fieldLabel(field) }} <small v-if="field.optional">{{ t('mise.optional') }}</small></label>
                 <small v-if="field.description" :id="`mise-field-description-${index}`"><SafeDescriptionLinks :text="field.description" /></small>
                 <small v-if="field.key === 'codex_credits_quantity'">{{ t('mise.codexCreditsRange') }}</small>
-                <select v-if="field.type === 'select'" v-model="inputs[field.key]" :aria-label="fieldLabel(field)" :aria-describedby="field.description ? `mise-field-description-${index}` : undefined" :required="!field.optional"><option value="" disabled>{{ t('mise.choose') }}</option><option v-for="option in field.options" :key="option" :value="option">{{ option }}</option></select>
-                <textarea v-else-if="field.control === 'textarea' || field.type === 'credential'" v-model="inputs[field.key]" :aria-label="fieldLabel(field)" :aria-describedby="field.description ? `mise-field-description-${index}` : undefined" :required="!field.optional" :maxlength="Math.min(field.maxLength || 131072, 131072)" rows="7" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-                <input v-else :value="inputs[field.key] || ''" @input="inputs[field.key] = ($event.target as HTMLInputElement).value" :aria-label="fieldLabel(field)" :aria-describedby="field.description ? `mise-field-description-${index}` : undefined" :type="field.type === 'integer_step' ? 'number' : 'text'" :required="!field.optional" :min="field.min" :max="field.max" :step="field.step" :maxlength="field.maxLength" autocomplete="off" />
-              </label>
+                <div v-if="field.type === 'select' && field.control === 'segmented'" class="mise-segmented" role="group" :aria-labelledby="`mise-label-${field.key}`">
+                  <label v-for="(option, optionIndex) in field.options" :key="option" :class="{ selected: inputs[field.key] === option }">
+                    <input v-model="inputs[field.key]" type="radio" :name="`mise-${field.key}`" :value="option" :required="!field.optional" :aria-label="optionLabel(field, option, optionIndex)" />
+                    <span>{{ optionLabel(field, option, optionIndex) }}</span>
+                  </label>
+                </div>
+                <select v-else-if="field.type === 'select'" :id="`mise-input-${field.key}`" v-model="inputs[field.key]" :aria-label="fieldLabel(field)" :aria-describedby="field.description ? `mise-field-description-${index}` : undefined" :required="!field.optional"><option value="" disabled>{{ t('mise.choose') }}</option><option v-for="(option, optionIndex) in field.options" :key="option" :value="option">{{ optionLabel(field, option, optionIndex) }}</option></select>
+                <textarea :id="`mise-input-${field.key}`" v-else-if="field.control === 'textarea' || field.type === 'credential'" v-model="inputs[field.key]" :aria-label="fieldLabel(field)" :aria-describedby="field.description ? `mise-field-description-${index}` : undefined" :required="!field.optional" :maxlength="Math.min(field.maxLength || 131072, 131072)" rows="7" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+                <input v-else :id="`mise-input-${field.key}`" :value="inputs[field.key] || ''" @input="inputs[field.key] = ($event.target as HTMLInputElement).value" :aria-label="fieldLabel(field)" :aria-describedby="field.description ? `mise-field-description-${index}` : undefined" :type="field.type === 'integer_step' ? 'number' : 'text'" :required="!field.optional" :min="field.min" :max="field.max" :step="field.step" :maxlength="field.maxLength" autocomplete="off" />
+              </div>
+              <div class="mise-field">
+                <label for="mise-coupon">{{ t('mise.couponCode') }}</label>
+                <input id="mise-coupon" v-model="couponCode" maxlength="128" autocomplete="off" />
+                <small>{{ t('mise.couponHint') }}</small>
+              </div>
             </fieldset>
             <template v-if="!orderNo && state === 'form'">
               <label class="mise-consent"><input v-model="consent" type="checkbox" required :disabled="busy" />{{ t('mise.consent') }}</label>
-              <button type="submit" class="mise-primary" :disabled="busy || !consent">{{ busy ? t('common.loading') : copy('requestQuote') }}</button>
+              <div class="mise-verify-row"><button type="submit" class="mise-primary mise-verify" :disabled="busy || !consent">{{ busy ? t('common.loading') : copy('requestQuote', 'mise.verify') }}</button></div>
             </template>
           </form>
           <template v-if="!orderNo">
@@ -301,6 +328,10 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
               <dl v-if="quote.account_mask || quote.eligibility_summary" class="mise-review">
                 <div v-if="quote.account_mask"><dt>{{ t('mise.quoteAccount') }}</dt><dd>{{ quote.account_mask }}</dd></div>
                 <div v-if="quote.eligibility_summary"><dt>{{ t('mise.quoteEligibility') }}</dt><dd>{{ quote.eligibility_summary }}</dd></div>
+              </dl>
+              <dl v-if="Number(quote.discount_amount) > 0" class="mise-review">
+                <div><dt>{{ t('mise.originalAmount') }}</dt><dd>{{ formatPrice(quote.original_amount!, quote.currency) }}</dd></div>
+                <div><dt>{{ t('mise.couponDiscount') }}</dt><dd>−{{ formatPrice(quote.discount_amount!, quote.currency) }}</dd></div>
               </dl>
               <strong class="mise-price">{{ formatPrice(quote.amount, quote.currency) }}</strong>
               <p>{{ secondsLeft > 45 ? t('mise.validFor', { seconds: secondsLeft }) : t('mise.expired') }}</p>
@@ -353,5 +384,6 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
 .mise-target-account{display:flex;flex-direction:column;gap:7px;margin-top:22px;padding:16px;border:1px solid #b2dfcf;border-radius:8px;background:color-mix(in srgb,var(--ui-bg-elevated) 93%,#087f5b 7%);overflow-wrap:anywhere}.mise-target-account>span{font-size:13px;color:var(--ui-text-muted)}.mise-target-account>strong{font-size:18px;line-height:1.5}.mise-target-account>small{font-size:12px;line-height:1.6;color:var(--ui-text-muted)}
 .mise-review{display:grid;gap:12px;border:1px solid var(--color-border);border-radius:8px;padding:14px;overflow-wrap:anywhere}.mise-review>div{display:grid;gap:4px}.mise-review dt{font-weight:600}.mise-review dd{color:var(--ui-text-muted)}
 .mise-checkout-left{display:flex;flex-direction:column;gap:24px;min-width:0}.mise-steps{display:flex;gap:24px;list-style:none;padding:0 0 28px;margin:0 0 28px;border-bottom:1px solid #dee2e6}.mise-steps li{display:flex;align-items:center;gap:10px;color:var(--ui-text-muted);font-weight:600;font-size:14px}.mise-steps li>span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ui-bg-page);border:1px solid #dee2e6}.mise-steps .active{color:#1971c2}.mise-steps .active>span{background:#1971c2;border-color:#1971c2;color:white}.mise-steps .completed{color:#087f5b}.mise-steps .completed>span{background:#c3fae8;border-color:#c3fae8}.mise-submitted{display:flex;align-items:center;gap:9px;color:#087f5b;font-size:14px;line-height:1.6;margin:14px 0}.mise-summary{position:sticky;top:89px}.mise-summary-product{display:flex;gap:16px;align-items:center;margin-bottom:22px}.mise-summary-product>div{min-width:0}.mise-summary-product h3{font-size:18px!important;margin-bottom:8px!important;line-height:1.35}.mise-summary-product p{font-size:14px;color:var(--ui-text-muted)}.mise-summary-image{width:72px;height:72px;flex-shrink:0;object-fit:cover;border-radius:8px;border:1px solid #dee2e6}.mise-order-number{overflow-wrap:anywhere;font-size:13px}.mise-payment-breakdown{margin-top:24px;background:transparent!important;border:0!important;border-top:1px solid #dee2e6!important;border-radius:0!important;padding:22px 0 0!important}.mise-summary-countdown{font-size:13px;font-variant-numeric:tabular-nums}.mise-field :disabled{background:var(--ui-bg-page);opacity:.7}fieldset{min-width:0}@media(max-width:760px){.mise-summary{position:static}.mise-steps{gap:14px;justify-content:space-between}.mise-steps li{font-size:12px;gap:6px}.mise-steps li>span{width:25px;height:25px}}
-.mise-checkout{max-width:1140px;margin:0 auto;padding:89px 16px 64px;color:var(--ui-text-primary);font-size:16px}.mise-back{display:inline-flex;align-items:center;gap:9px;color:#1971c2;margin-bottom:26px}.mise-checkout h1{font-size:36px;line-height:1.2;font-weight:750;letter-spacing:-.025em}.mise-intro{color:var(--ui-text-muted);line-height:1.7;margin:18px 0 30px}.mise-checkout-grid{display:grid;grid-template-columns:7fr 5fr;gap:32px;align-items:start}.mise-checkout-grid>*{min-width:0}.mise-form-card,.mise-summary{border:1px solid #dee2e6;border-radius:10px;background:var(--ui-bg-elevated);padding:30px}.mise-checkout h2{font-size:20px;font-weight:700;margin-bottom:22px}.mise-summary h3{font-size:22px;font-weight:700;margin-bottom:12px}.mise-summary>p{margin-top:14px;color:var(--ui-text-muted)}.mise-supplier{display:flex;gap:10px;align-items:center}.mise-summary-price{border-top:1px solid #dee2e6;margin-top:24px;padding-top:22px;display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}.mise-summary-price strong,.mise-price{font-size:24px;font-weight:700}.mise-field{display:flex;flex-direction:column;gap:8px;margin:20px 0}.mise-field>span{font-weight:600}.mise-field small{color:var(--ui-text-muted);font-weight:400;line-height:1.6;overflow-wrap:anywhere}.mise-field input,.mise-field textarea,.mise-field select{border:1px solid #ced4da;background:var(--ui-bg-page);border-radius:8px;padding:12px;width:100%;min-width:0}.mise-field textarea{resize:vertical;min-height:160px}.mise-consent{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.7;margin:24px 0}.mise-consent input{margin-top:5px;flex-shrink:0}.mise-primary,.mise-secondary{min-height:44px;border-radius:9px;padding:11px 20px;font-weight:600;cursor:pointer}.mise-primary{width:100%;background:#1971c2;color:#fff;border:1px solid #1971c2}.mise-primary:hover:not(:disabled){background:#1864ab}.mise-secondary{background:var(--ui-bg-elevated);border:1px solid #ced4da}.mise-primary:disabled{opacity:.5;cursor:not-allowed}.mise-error{color:#c92a2a;margin:18px 0}.mise-loading{padding:24px 0;color:var(--ui-text-muted)}.mise-quote-actions{display:flex;flex-direction:column;gap:20px}@media(max-width:760px){.mise-checkout{padding:89px 16px 40px}.mise-checkout h1{font-size:28px}.mise-checkout-grid{grid-template-columns:1fr;gap:20px}.mise-form-card,.mise-summary{padding:22px}.mise-summary{grid-row:1}.mise-intro{font-size:15px}.mise-summary-price strong{font-size:21px}}
+.mise-checkout{max-width:1140px;margin:0 auto;padding:89px 16px 64px;color:var(--ui-text-primary);font-size:16px}.mise-back{display:inline-flex;align-items:center;gap:9px;color:#1971c2;margin-bottom:26px}.mise-checkout h1{font-size:36px;line-height:1.2;font-weight:750;letter-spacing:-.025em}.mise-intro{color:var(--ui-text-muted);line-height:1.7;margin:18px 0 30px}.mise-checkout-grid{display:grid;grid-template-columns:7fr 5fr;gap:32px;align-items:start}.mise-checkout-grid>*{min-width:0}.mise-form-card,.mise-summary{border:1px solid #dee2e6;border-radius:10px;background:var(--ui-bg-elevated);padding:30px}.mise-checkout h2{font-size:20px;font-weight:700;margin-bottom:22px}.mise-summary h3{font-size:22px;font-weight:700;margin-bottom:12px}.mise-summary>p{margin-top:14px;color:var(--ui-text-muted)}.mise-supplier{display:flex;gap:10px;align-items:center}.mise-summary-price{border-top:1px solid #dee2e6;margin-top:24px;padding-top:22px;display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}.mise-summary-price strong,.mise-price{font-size:24px;font-weight:700}.mise-field{display:flex;flex-direction:column;gap:8px;margin:20px 0}.mise-field>label{font-weight:600}.mise-field small{color:var(--ui-text-muted);font-weight:400;line-height:1.6;overflow-wrap:anywhere}.mise-field input,.mise-field textarea,.mise-field select{border:1px solid #ced4da;background:var(--ui-bg-page);border-radius:8px;padding:12px;width:100%;min-width:0}.mise-field textarea{resize:vertical;min-height:160px}.mise-consent{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.7;margin:24px 0}.mise-consent input{margin-top:5px;flex-shrink:0}.mise-primary,.mise-secondary{min-height:44px;border-radius:9px;padding:11px 20px;font-weight:600;cursor:pointer}.mise-primary{width:100%;background:#1971c2;color:#fff;border:1px solid #1971c2}.mise-primary:hover:not(:disabled){background:#1864ab}.mise-secondary{background:var(--ui-bg-elevated);border:1px solid #ced4da}.mise-primary:disabled{opacity:.5;cursor:not-allowed}.mise-error{color:#c92a2a;margin:18px 0}.mise-loading{padding:24px 0;color:var(--ui-text-muted)}.mise-quote-actions{display:flex;flex-direction:column;gap:20px}@media(max-width:760px){.mise-checkout{padding:89px 16px 40px}.mise-checkout h1{font-size:28px}.mise-checkout-grid{grid-template-columns:1fr;gap:20px}.mise-form-card,.mise-summary{padding:22px}.mise-summary{grid-row:1}.mise-intro{font-size:15px}.mise-summary-price strong{font-size:21px}}
+.mise-segmented{display:flex;gap:4px;background:var(--ui-bg-page,#f1f3f5);border-radius:9px;padding:5px}.mise-segmented label{position:relative;flex:1;cursor:pointer;text-align:center;border-radius:7px;padding:10px;font-weight:600}.mise-segmented label.selected{background:var(--ui-bg-elevated,#fff);box-shadow:0 2px 4px #0002}.mise-field .mise-segmented input{position:absolute;width:1px;height:1px;opacity:0;padding:0}.mise-segmented label:focus-within{outline:2px solid #1971c2;outline-offset:1px}.mise-verify-row{display:flex;justify-content:flex-end}.mise-primary.mise-verify{width:auto;min-width:108px}
 </style>

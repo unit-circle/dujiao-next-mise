@@ -30,6 +30,7 @@ func NewDirectQuoteService(gateway ordercontract.DirectQuoteGateway, orders orde
 }
 
 type directClaims struct {
+	CouponCode    string                     `json:"coupon_code,omitempty"`
 	AccountTeamID uint                       `json:"account_team_id,omitempty"`
 	UserID        uint                       `json:"uid"`
 	Target        ordercontract.DirectTarget `json:"target"`
@@ -42,6 +43,10 @@ func (s *DirectQuoteService) Describe(ctx context.Context, code, tier string) (o
 }
 
 func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input ordercontract.DirectQuoteInput) (*ordercontract.DirectQuoteResult, error) {
+	input.CouponCode = strings.TrimSpace(input.CouponCode)
+	if len(input.CouponCode) > 128 {
+		return nil, ErrDirectQuote
+	}
 	if userID == 0 || !input.Consent || len(s.secret) < 32 {
 		return nil, ErrDirectQuote
 	}
@@ -102,6 +107,7 @@ func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input orde
 	// credentials or other customer input.
 	target.Fields = nil
 	claims := directClaims{AccountTeamID: input.AccountTeamID, UserID: userID, Target: target, RequestID: id, RegisteredClaims: jwt.RegisteredClaims{Issuer: "dujiao-mise-direct", Audience: jwt.ClaimStrings{"direct-quote"}, ExpiresAt: jwt.NewNumericDate(expires), IssuedAt: jwt.NewNumericDate(time.Now())}}
+	claims.CouponCode = input.CouponCode
 	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
 	if err != nil {
 		return nil, err
@@ -114,14 +120,24 @@ func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input orde
 }
 
 func normalizeDirectInputs(fields []ordercontract.QuoteField, raw map[string]string) (map[string]string, error) {
-	if len(raw) > 24 {
+	if len(raw) > 24 || !ordercontract.ValidQuoteFields(fields) {
 		return nil, ErrDirectQuote
 	}
 	out := map[string]string{}
 	allowed := map[string]bool{}
+	values := make(map[string]string, len(fields))
+	for _, f := range fields {
+		values[f.Key] = strings.TrimSpace(raw[f.Key])
+		if values[f.Key] == "" {
+			values[f.Key] = f.DefaultValue
+		}
+	}
 	for _, f := range fields {
 		allowed[f.Key] = true
-		v := strings.TrimSpace(raw[f.Key])
+		if !ordercontract.QuoteFieldVisible(f, fields, values) {
+			continue
+		}
+		v := values[f.Key]
 		if v == "" {
 			if f.Optional {
 				continue
@@ -258,6 +274,16 @@ func (s *DirectQuoteService) Status(ctx context.Context, userID uint, ticket str
 			return nil, err
 		}
 		result.Amount = price
+		result.OriginalAmount = price
+		result.DiscountAmount = "0.00"
+		if claims.CouponCode != "" {
+			preview, err := s.orders.PreviewMiseOrder(misequote.Binding{Quote: *q, UserID: userID, ProductID: claims.Target.ProductID, SKUID: claims.Target.SKUID, Retail: price, CouponCode: claims.CouponCode})
+			if err != nil {
+				return nil, err
+			}
+			result.Amount = preview.Amount
+			result.DiscountAmount = preview.DiscountAmount
+		}
 		result.Currency = "CNY"
 		result.Title = q.Title
 		result.AccountMask = status.AccountMask
@@ -287,6 +313,7 @@ func (s *DirectQuoteService) Order(ctx context.Context, userID uint, ticket, cli
 		return nil, err
 	}
 	binding.AccountTeamID = claims.AccountTeamID
+	binding.CouponCode = claims.CouponCode
 	return s.orders.CreateMiseOrder(binding, clientIP)
 }
 

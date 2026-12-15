@@ -19,6 +19,9 @@ func publicText(value string) string {
 }
 
 func publicFields(fields []ordercontract.QuoteField) ([]ordercontract.QuoteField, bool) {
+	if !ordercontract.ValidQuoteFields(fields) {
+		return nil, false
+	}
 	out := make([]ordercontract.QuoteField, 0, len(fields))
 	for _, f := range fields {
 		if !publicFieldKey.MatchString(f.Key) || publicText(f.Key) == "" {
@@ -35,6 +38,17 @@ func publicFields(fields []ordercontract.QuoteField) ([]ordercontract.QuoteField
 		}
 		f.Description = publicText(f.Description)
 		f.Control = publicText(f.Control)
+		if publicText(f.DefaultValue) != f.DefaultValue {
+			return nil, false
+		}
+		for _, label := range f.OptionLabels {
+			if publicText(label) != label {
+				return nil, false
+			}
+		}
+		if f.ShowWhen != nil && publicText(f.ShowWhen.Value) != f.ShowWhen.Value {
+			return nil, false
+		}
 		switch f.Type {
 		case "", "text", "credential", "select", "integer_step":
 		default:
@@ -53,6 +67,8 @@ func publicQuote(r *ordercontract.DirectQuoteResult) *ordercontract.DirectQuoteR
 	switch r.Status {
 	case "quoted":
 		out.Amount = r.Amount
+		out.OriginalAmount = r.OriginalAmount
+		out.DiscountAmount = r.DiscountAmount
 		out.Currency = "CNY"
 		out.AccountMask = misequote.PublicAccountMask(publicText(r.AccountMask))
 		out.EligibilitySummary = misequote.PublicEligibilitySummary(publicText(r.EligibilitySummary))

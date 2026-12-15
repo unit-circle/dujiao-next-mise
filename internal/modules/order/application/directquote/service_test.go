@@ -71,6 +71,36 @@ type quoteOrderFake struct {
 	binding misequote.Binding
 }
 
+func (f *quoteOrderFake) PreviewMiseOrder(b misequote.Binding) (*ordercontract.DirectQuoteResult, error) {
+	if b.CouponCode == "LOCAL10" {
+		return &ordercontract.DirectQuoteResult{Amount: "140.00", OriginalAmount: b.Retail, DiscountAmount: "10.00"}, nil
+	}
+	return &ordercontract.DirectQuoteResult{Amount: b.Retail, OriginalAmount: b.Retail, DiscountAmount: "0.00"}, nil
+}
+
+func TestDirectCouponStaysLocalAndFollowsSignedQuoteToOrder(t *testing.T) {
+	g := &quoteGatewayFake{expires: time.Now().Add(5 * time.Minute)}
+	o := &quoteOrderFake{}
+	s := NewDirectQuoteService(g, o, strings.Repeat("test-only-", 8))
+	r, err := s.Create(context.Background(), 10, ordercontract.DirectQuoteInput{CouponCode: " LOCAL10 ", Consent: true, Inputs: map[string]string{"session": "synthetic"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.received) != 1 || g.received["session"] != "synthetic" {
+		t.Fatal("local coupon leaked into supplier inputs")
+	}
+	status, err := s.Status(context.Background(), 10, r.Ticket)
+	if err != nil || status.Amount != "140.00" || status.OriginalAmount != "150.00" || status.DiscountAmount != "10.00" {
+		t.Fatalf("coupon preview failed: %+v %v", status, err)
+	}
+	if _, err := s.Order(context.Background(), 10, r.Ticket, ""); err != nil {
+		t.Fatal(err)
+	}
+	if o.binding.CouponCode != "LOCAL10" || o.binding.Retail != "150.00" {
+		t.Fatal("coupon or base price lost before order validation")
+	}
+}
+
 func (f *quoteOrderFake) CreateMiseOrder(b misequote.Binding, _ string) (*orderdomain.Order, error) {
 	f.calls++
 	f.binding = b
@@ -138,6 +168,53 @@ func TestDirectQuoteValidatesProviderFields(t *testing.T) {
 	}
 	if _, err := normalizeDirectInputs(fields, map[string]string{"quantity": "500", "region": "US"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDirectQuoteConditionalBillingInputs(t *testing.T) {
+	fields := []ordercontract.QuoteField{
+		{Key: "session", Type: "credential"},
+		{Key: "billing_address", Type: "select", Options: []string{"Default", "Custom"}, DefaultValue: "Default"},
+		{Key: "billing_city", Type: "text", ShowWhen: &ordercontract.QuoteFieldCondition{Key: "billing_address", Value: "Custom"}},
+		{Key: "billing_country", Type: "select", Options: []string{"United States"}, DefaultValue: "United States", ShowWhen: &ordercontract.QuoteFieldCondition{Key: "billing_address", Value: "Custom"}},
+	}
+	for _, tc := range []struct {
+		name  string
+		raw   map[string]string
+		valid bool
+		city  string
+	}{
+		{"default omitted", map[string]string{"session": "synthetic"}, true, ""},
+		{"default stale address", map[string]string{"session": "synthetic", "billing_address": "Default", "billing_city": "stale", "billing_country": "invalid"}, true, ""},
+		{"custom complete", map[string]string{"session": "synthetic", "billing_address": "Custom", "billing_city": "Portland"}, true, "Portland"},
+		{"custom missing", map[string]string{"session": "synthetic", "billing_address": "Custom"}, false, ""},
+		{"invalid selector", map[string]string{"session": "synthetic", "billing_address": "Other"}, false, ""},
+		{"invalid country", map[string]string{"session": "synthetic", "billing_address": "Custom", "billing_city": "Portland", "billing_country": "Other"}, false, ""},
+		{"unknown input", map[string]string{"session": "synthetic", "unknown": "x"}, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := normalizeDirectInputs(fields, tc.raw)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, error=%v", tc.valid, err)
+			}
+			if !tc.valid {
+				return
+			}
+			if out["billing_city"] != tc.city {
+				t.Fatal("hidden address forwarded or custom address lost")
+			}
+			if tc.city == "" {
+				if _, ok := out["billing_country"]; ok {
+					t.Fatal("hidden country forwarded")
+				}
+			} else if out["billing_country"] != "United States" {
+				t.Fatal("default country lost")
+			}
+		})
+	}
+	fields[1].ShowWhen = &ordercontract.QuoteFieldCondition{Key: "billing_country", Value: "United States"}
+	if _, err := normalizeDirectInputs(fields, map[string]string{"session": "synthetic"}); err == nil {
+		t.Fatal("cyclic conditions accepted")
 	}
 }
 

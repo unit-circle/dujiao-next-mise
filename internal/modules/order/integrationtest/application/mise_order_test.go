@@ -3,10 +3,13 @@ package application_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	teamdomain "github.com/dujiao-next/internal/modules/accountteam/domain"
 	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
 	carddomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
+	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
+	coupondomain "github.com/dujiao-next/internal/modules/coupon/domain"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	"github.com/dujiao-next/internal/shared/misequote"
 	"github.com/dujiao-next/internal/shared/money"
@@ -156,5 +159,90 @@ func TestTeamMiseOrderReservesActualParentAndRollsBackOverLimit(t *testing.T) {
 	overview, e := teamstore.New(f.db).Overview(context.Background(), f.owner.ID, time.Now())
 	if e != nil || overview.Members[0].UsedAmount.String() != "100.00" {
 		t.Fatalf("wrong usage %+v %v", overview, e)
+	}
+}
+
+func TestMiseCouponPreviewOrderAndRetry(t *testing.T) {
+	f := newOrderResellerSnapshotFixture(t)
+	coupon := coupondomain.Coupon{Code: "DIRECT10", Type: "fixed", Value: money.FromDecimal(decimal.NewFromInt(10)), UsageLimit: 1, PerUserLimit: 1, ScopeType: "product", ScopeRefIDs: fmt.Sprintf("[%d]", f.product.ID), IsActive: true}
+	if err := f.db.Create(&coupon).Error; err != nil {
+		t.Fatal(err)
+	}
+	b := misequote.Binding{Quote: misequote.Quote{ConnectionID: 3, ID: "coupon-test", SKU: "chatgpt-plus-us-direct", Currency: "USD", Total: "1000", CNYRate: "7", ExpiresAt: time.Now().Add(5 * time.Minute)}, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, Retail: "100.00", CouponCode: coupon.Code}
+	for i := 0; i < 2; i++ {
+		preview, err := f.svc.PreviewMiseOrder(b)
+		if err != nil || preview.Amount != "90.00" || preview.OriginalAmount != "100.00" || preview.DiscountAmount != "10.00" {
+			t.Fatalf("bad preview: %+v %v", preview, err)
+		}
+	}
+	var count int64
+	f.db.Model(&coupondomain.CouponUsage{}).Count(&count)
+	if count != 0 {
+		t.Fatal("preview consumed coupon")
+	}
+	o, err := f.svc.CreateMiseOrder(b, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.TotalAmount.String() != "90.00" || o.DiscountAmount.String() != "10.00" || o.CouponID == nil || len(o.Children) != 1 || o.Children[0].TotalAmount.String() != "90.00" || o.Children[0].Items[0].CouponDiscount.String() != "10.00" {
+		t.Fatalf("coupon totals differ: %+v", o)
+	}
+	retry, err := f.svc.CreateMiseOrder(b, "127.0.0.1")
+	if err != nil || retry.ID != o.ID {
+		t.Fatalf("retry failed: %v", err)
+	}
+	f.db.Model(&coupondomain.CouponUsage{}).Count(&count)
+	if count != 1 {
+		t.Fatalf("duplicate coupon usage: %d", count)
+	}
+	f.db.First(&coupon, coupon.ID)
+	if coupon.UsedCount != 1 {
+		t.Fatal("coupon count wrong")
+	}
+	b.Quote.ID = "second-quote"
+	if _, err = f.svc.CreateMiseOrder(b, ""); !errors.Is(err, couponcontract.ErrUsageLimit) {
+		t.Fatalf("coupon limit bypassed: %v", err)
+	}
+}
+
+func TestMiseCouponRestrictionsAndExpiryBetweenPreviewAndOrder(t *testing.T) {
+	for _, kind := range []string{"expired", "scope", "member", "zero", "changed-after-preview"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newOrderResellerSnapshotFixture(t)
+			c := coupondomain.Coupon{Code: "DIRECT", Type: "fixed", Value: money.FromDecimal(decimal.NewFromInt(10)), ScopeType: "product", ScopeRefIDs: fmt.Sprintf("[%d]", f.product.ID), IsActive: true}
+			switch kind {
+			case "expired":
+				past := time.Now().Add(-time.Minute)
+				c.EndsAt = &past
+			case "scope":
+				c.ScopeRefIDs = "[999999]"
+			case "member":
+				c.MemberLevels = []uint{999999}
+			case "zero":
+				c.Value = money.FromDecimal(decimal.NewFromInt(100))
+			}
+			if err := f.db.Create(&c).Error; err != nil {
+				t.Fatal(err)
+			}
+			b := misequote.Binding{Quote: misequote.Quote{ConnectionID: 3, ID: "invalid-coupon", SKU: "chatgpt-plus-us-direct", Currency: "USD", Total: "1000", CNYRate: "7", ExpiresAt: time.Now().Add(5 * time.Minute)}, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, Retail: "100.00", CouponCode: c.Code}
+			if kind == "changed-after-preview" {
+				if _, err := f.svc.PreviewMiseOrder(b); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.db.Model(&c).Update("is_active", false).Error; err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := f.svc.PreviewMiseOrder(b); err == nil {
+				t.Fatal("invalid coupon preview accepted")
+			}
+			if _, err := f.svc.CreateMiseOrder(b, ""); err == nil {
+				t.Fatal("invalid coupon order accepted")
+			}
+			var count int64
+			f.db.Model(&orderdomain.Order{}).Count(&count)
+			if count != 0 {
+				t.Fatal("failed coupon created order")
+			}
+		})
 	}
 }
