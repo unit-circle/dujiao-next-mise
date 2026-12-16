@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '@/api/client'
+import TransferFeedback from './TransferFeedback.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -26,6 +27,7 @@ interface Withdrawal {
   chain: string
   address: string
   issue?: string
+  client_id?:string
   withdrawal_id?: string
   tx_id?: string
   receipt_state?: string
@@ -39,19 +41,8 @@ const stateLabels: Record<string, string> = {
   ready: 'bitgetReady', sent: 'bitgetSent', completed: 'okxTransferred', expired: 'bitgetExpired',
 }
 const label = (state: string) => tr(stateLabels[state] || state)
-const receiptLabels: Record<string, string> = {
-  received: 'walletReceived', mismatch: 'walletMismatch', failed: 'walletTransferFailed',
-  unconfigured: 'walletUnconfigured', check_failed: 'walletCheckFailed',
-}
-function receiptLabel(row: Withdrawal) {
-  if (row.receipt_state === 'unconfigured' && props.walletConfigured) return tr('walletAwaitingCheck')
-  if (!row.receipt_state || row.receipt_state === 'pending') {
-    if (!props.walletConfigured) return tr('walletUnconfigured')
-    return tr(row.tx_id ? 'walletAwaitingConfirmation' : 'walletAwaitingHash')
-  }
-  return tr(receiptLabels[row.receipt_state] || 'walletCheckUnknown')
-}
 const amount = ref('')
+const evmActive = ref(false)
 const active = ref<Withdrawal | null>(null)
 const history = ref<Withdrawal[]>([])
 const busy = ref(false)
@@ -59,7 +50,7 @@ const loaded = ref(false)
 const message = ref('')
 const loadError = ref('')
 const canPreview = computed(() => loaded.value && !busy.value && props.configured && props.addressSaved
-  && !active.value && !!amount.value.trim())
+  && !evmActive.value && !active.value && !!amount.value.trim())
 const canConfirm = computed(() => loaded.value && !busy.value && props.configured && props.addressSaved
   && active.value?.state === 'ready' && active.value.address.toLowerCase() === props.address.toLowerCase())
 const past = computed(() => history.value.filter(row => row.id !== active.value?.id))
@@ -70,8 +61,9 @@ async function load() {
   try {
     const { data } = await api.get(props.base)
     if (sequence !== readSequence) return
+    evmActive.value = !!data.data.evm_active
     active.value = data.data.active ?? null
-    history.value = data.data.orders ?? []
+    history.value = (data.data.orders ?? []).map((row:Withdrawal) => ({ ...row }))
     loaded.value = true
     loadError.value = ''
   } catch (err) {
@@ -111,6 +103,7 @@ onMounted(load)
   <section class="space-y-3" :aria-label="tr('bitgetManual')">
     <h3 class="font-semibold">{{ tr('bitgetManual') }}</h3>
     <p v-if="!configured" class="text-sm text-muted-foreground">{{ tr('unconfigured') }}</p>
+    <p v-if="evmActive" role="status">{{ tr('evmPending') }}</p>
     <p v-if="!addressSaved" class="text-sm text-muted-foreground">{{ tr('useSavedBitget') }}</p>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="act('preview')">
       <label class="text-sm">{{ tr('bitgetAmount') }}
@@ -127,6 +120,9 @@ onMounted(load)
       <p>{{ tr('bitgetNet') }} {{ active.net }} USDT · {{ tr('fee') }} {{ active.fee }} USDT</p>
       <p>{{ tr('bitgetTotal') }} {{ active.total }} USDT</p>
       <p class="break-all text-sm">{{ active.chain }} · <code>{{ active.address }}</code></p>
+      <p v-if="active.client_id && !active.withdrawal_id" class="break-all">{{ tr('receiptRef') }} · {{ active.client_id }}</p>
+      <p v-if="active.receipt_state === 'check_failed'" class="text-destructive">{{ tr('evmCheckFailed') }}</p>
+      <p v-if="active.receipt_checked_at" class="text-xs text-muted-foreground">{{ tr('walletCheckedAt') }} {{ new Date(active.receipt_checked_at).toLocaleString() }}</p>
       <p v-if="active.withdrawal_id">{{ tr('receipt') }} <code>{{ active.withdrawal_id }}</code></p>
       <p v-if="active.tx_id" class="break-all text-sm">{{ tr('walletTxId') }} <code>{{ active.tx_id }}</code></p>
       <p v-if="active.issue" role="status">{{ formatIssue(active.issue) }}</p>
@@ -145,15 +141,8 @@ onMounted(load)
         <p class="break-all">{{ row.chain }} · {{ row.address }}</p>
         <p v-if="row.withdrawal_id">{{ tr('receipt') }} <code>{{ row.withdrawal_id }}</code></p>
         <p v-if="row.issue">{{ formatIssue(row.issue) }}</p>
-        <template v-if="row.state === 'completed'">
-          <p class="font-medium">{{ tr('walletReceipt') }} · {{ receiptLabel(row) }}</p>
-          <p v-if="row.tx_id" class="break-all">{{ tr('walletTxId') }} <code>{{ row.tx_id }}</code></p>
-          <p v-if="row.receipt_state === 'received' && row.received_amount">{{ tr('walletActual') }} {{ row.received_amount }} USDT</p>
-          <p v-if="row.receipt_state === 'received' && row.received_at">{{ tr('walletReceivedAt') }} {{ new Date(row.received_at).toLocaleString() }}</p>
-          <p v-if="row.receipt_checked_at" class="text-muted-foreground">{{ tr('walletCheckedAt') }} {{ new Date(row.receipt_checked_at).toLocaleString() }}</p>
-          <Button v-if="row.receipt_state !== 'received'" variant="outline" size="sm" :disabled="busy || !loaded || !walletConfigured"
-            @click="act('lookup', row)">{{ tr('walletCheck') }}</Button>
-        </template>
+        <TransferFeedback v-if="row.state === 'completed'" :row="row" :locked="busy || !loaded" wallet
+          :wallet-configured="walletConfigured" @check="act('lookup',row)" />
       </div>
     </div>
   </section>

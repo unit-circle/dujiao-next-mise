@@ -32,7 +32,8 @@ type WalletExchange interface {
 }
 
 type BitgetService struct {
-	db WalletStore
+	db       WalletStore
+	Deposits ExchangeDeposits
 }
 
 func NewBitgetService(db WalletStore) *BitgetService {
@@ -40,8 +41,9 @@ func NewBitgetService(db WalletStore) *BitgetService {
 }
 
 type BitgetView struct {
-	Active *d.BitgetWithdrawal  `json:"active"`
-	Orders []d.BitgetWithdrawal `json:"orders"`
+	EVMActive bool                 `json:"evm_active,omitempty"`
+	Active    *d.BitgetWithdrawal  `json:"active"`
+	Orders    []d.BitgetWithdrawal `json:"orders"`
 }
 
 func (s *BitgetService) View(conn uint) (BitgetView, error) {
@@ -50,7 +52,8 @@ func (s *BitgetService) View(conn uint) (BitgetView, error) {
 	if err != nil {
 		return result, err
 	}
-	if active.ID != "" {
+	result.EVMActive = active.BindingID != ""
+	if active.ID != "" && active.BindingID == "" {
 		result.Active = &active
 	}
 	result.Orders, err = s.db.BitgetHistory(conn)
@@ -145,7 +148,7 @@ func (s *BitgetService) Preview(ctx context.Context, p d.FundingPolicy, g Wallet
 }
 
 func matchBitgetPreview(row d.BitgetWithdrawal, net decimal.Decimal, address string, err error) (d.BitgetWithdrawal, error) {
-	if err == nil && (row.Net != net.String() || !strings.EqualFold(row.Address, address)) {
+	if err == nil && (row.BindingID != "" || row.Net != net.String() || !strings.EqualFold(row.Address, address)) {
 		return d.BitgetWithdrawal{}, errors.New("state")
 	}
 	return row, err
@@ -170,6 +173,9 @@ func (s *BitgetService) bitgetOrder(conn uint, id string) (d.BitgetWithdrawal, e
 
 func (s *BitgetService) Confirm(ctx context.Context, p d.FundingPolicy, g WalletExchange, key string) (d.BitgetWithdrawal, error) {
 	row, err := s.bitgetOrder(p.ConnectionID, key)
+	if row.BindingID != "" {
+		return d.BitgetWithdrawal{}, errors.New("state")
+	}
 	if err != nil || row.State != "ready" {
 		return row, err
 	}
@@ -216,6 +222,10 @@ func (s *BitgetService) Confirm(ctx context.Context, p d.FundingPolicy, g Wallet
 	}
 	row.State = "submitting"
 	wdID, err := g.SubmitWithdrawal(ctx, row.ClientID, row.Address, row.Chain, row.Net)
+	return s.recordSubmission(row, wdID, err)
+}
+
+func (s *BitgetService) recordSubmission(row d.BitgetWithdrawal, wdID string, err error) (d.BitgetWithdrawal, error) {
 	if err != nil {
 		issue, definitive := "wd:response", false
 		var failure interface{ WithdrawalFailure() (string, bool) }

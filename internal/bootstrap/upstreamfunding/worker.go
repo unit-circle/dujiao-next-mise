@@ -21,9 +21,11 @@ func (w *Worker) Start(ctx context.Context) error {
 	walletDone := make(chan struct{})
 	go func() {
 		defer close(walletDone)
-		w.runWalletReceipts(walletCtx)
+		w.runWalletReceipts(walletCtx, w.checkWalletBatch)
 	}()
-	defer func() { stopWallet(); <-walletDone }()
+	binanceDone := make(chan struct{})
+	go func() { defer close(binanceDone); w.runWalletReceipts(walletCtx, w.checkBinanceBatch) }()
+	defer func() { stopWallet(); <-walletDone; <-binanceDone }()
 	timer := time.NewTicker(30 * time.Second)
 	defer timer.Stop()
 	for {
@@ -48,7 +50,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 }
 
-func (w *Worker) runWalletReceipts(ctx context.Context) {
+func (w *Worker) runWalletReceipts(ctx context.Context, check func(context.Context)) {
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	for {
@@ -56,7 +58,7 @@ func (w *Worker) runWalletReceipts(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			w.checkWalletBatch(ctx)
+			check(ctx)
 			timer.Reset(30 * time.Second)
 		}
 	}
@@ -93,6 +95,17 @@ func (s *Service) checkWalletTransfer(ctx context.Context, row d.BitgetWithdrawa
 	if err != nil {
 		return err
 	}
+	if row.ToExchange || !row.CanCheckPolygon() {
+		wallet := fundingapp.NewBitgetService(s.db)
+		if row.ToExchange {
+			reader, e := s.exchangeReader(p)
+			if e == nil {
+				wallet.Deposits = reader
+			}
+		}
+		_, err = wallet.CheckReceipt(ctx, row.ConnectionID, g, nil, row.ID)
+		return err
+	}
 	reader, err := s.bitgetReader(p)
 	if err != nil {
 		return err
@@ -106,5 +119,37 @@ func (w *Worker) Stop(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+func (w *Worker) checkBinanceBatch(ctx context.Context) {
+	rows, err := w.Service.db.DueBinanceChecks(time.Now().UTC())
+	if err != nil {
+		logger.Warnw("binance_receipt_queue_failed")
+		return
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		p, e := w.Service.db.FundingPolicy(row.ConnectionID)
+		if e == nil {
+			service, err := w.Service.binanceService(p, true)
+			if err == nil && service.API.Account() == row.Account {
+				checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				_, err = service.Check(checkCtx, row.ID)
+				cancel()
+				if err == nil {
+					continue
+				}
+			} else {
+				next := time.Now().UTC().Add(time.Hour)
+				row.NextCheck = &next
+				row.CheckAttempt++
+				row.ReceiptState = "check_failed"
+				_ = w.Service.db.SaveBinanceCheck(row, row.State)
+			}
+		}
+		logger.Warnw("binance_receipt_check_failed", "connection_id", row.ConnectionID)
 	}
 }

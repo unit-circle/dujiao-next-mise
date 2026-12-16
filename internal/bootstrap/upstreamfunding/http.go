@@ -2,8 +2,10 @@ package upstreamfunding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/dujiao-next/internal/app/container"
+	"github.com/dujiao-next/internal/crypto"
 	"github.com/dujiao-next/internal/i18n"
 	fundingapp "github.com/dujiao-next/internal/modules/upstreamfunding/application"
 	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
@@ -12,6 +14,7 @@ import (
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"strconv"
 	"strings"
 	"time"
@@ -25,9 +28,32 @@ func Register(admin gin.IRoutes, c *container.Container) {
 	admin.GET("/upstream-funding/:id/balances", s.handle("balances"))
 	admin.GET("/upstream-funding/:id/terms", s.handle("terms"))
 	admin.POST("/upstream-funding/:id/preview", s.handle("preview"))
+	admin.POST("/upstream-funding/:id/recheck-recipient", s.handle("recheck-recipient"))
 	admin.POST("/upstream-funding/:id/confirm", s.handle("confirm"))
 	admin.POST("/upstream-funding/:id/finish-review", s.handle("finish-review"))
 	admin.POST("/upstream-funding/:id/cancel", s.handle("cancel"))
+	admin.GET("/upstream-funding/:id/supplier-networks", s.handle("supplier-networks"))
+	admin.POST("/upstream-funding/:id/exchange/preview", s.handle("exchange-preview"))
+	admin.GET("/upstream-funding/:id/exchange", s.handle("exchange"))
+	admin.PUT("/upstream-funding/:id/exchange/credentials", s.handle("exchange-credentials"))
+	admin.GET("/upstream-funding/:id/books/:source", s.handle("book-list"))
+	admin.GET("/upstream-funding/:id/books/:source/networks", s.handle("book-networks"))
+	admin.POST("/upstream-funding/:id/books/:source", s.handle("book-add"))
+	admin.DELETE("/upstream-funding/:id/books/:source/:binding", s.handle("book-remove"))
+	admin.GET("/upstream-funding/:id/binance", s.handle("bn-view"))
+	admin.PUT("/upstream-funding/:id/binance/credentials", s.handle("bn-credentials"))
+	admin.POST("/upstream-funding/:id/binance/preview", s.handle("bn-preview"))
+	admin.POST("/upstream-funding/:id/binance/confirm", s.handle("bn-confirm"))
+	admin.POST("/upstream-funding/:id/binance/cancel", s.handle("bn-cancel"))
+	admin.POST("/upstream-funding/:id/binance/lookup", s.handle("bn-lookup"))
+	admin.GET("/upstream-funding/:id/evm", s.handle("evm-view"))
+	admin.GET("/upstream-funding/:id/evm/networks", s.handle("evm-networks"))
+	admin.POST("/upstream-funding/:id/evm/bindings", s.handle("evm-bind"))
+	admin.DELETE("/upstream-funding/:id/evm/bindings/:binding", s.handle("evm-remove"))
+	admin.POST("/upstream-funding/:id/evm/preview", s.handle("evm-preview"))
+	admin.POST("/upstream-funding/:id/evm/confirm", s.handle("evm-confirm"))
+	admin.POST("/upstream-funding/:id/evm/cancel", s.handle("evm-cancel"))
+	admin.POST("/upstream-funding/:id/evm/lookup", s.handle("evm-lookup"))
 	admin.GET("/upstream-funding/:id/bitget", s.handle("bitget-view"))
 	admin.PUT("/upstream-funding/:id/bitget/credentials", s.handle("bitget-credentials"))
 	admin.POST("/upstream-funding/:id/bitget/preview", s.handle("bitget-preview"))
@@ -90,7 +116,12 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		p, e := s.db.FundingPolicy(id)
 		var g gw.Client
 		if e == nil {
-			g, e = s.gateway(id, p)
+			gatewayPolicy := p
+			// Independent exchange operations do not require the OKX credentials.
+			if strings.HasPrefix(action, "bn-") || strings.HasPrefix(action, "book-") || strings.HasPrefix(action, "exchange") {
+				gatewayPolicy.Secrets = ""
+			}
+			g, e = s.gateway(id, gatewayPolicy)
 		}
 		if e != nil {
 			ginutil.RespondError(c, response.CodeBadRequest, "error.connection_fetch_failed", nil)
@@ -100,6 +131,25 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		var result any
 		switch action {
+		case "book-list", "book-networks", "book-add", "book-remove", "bn-view", "bn-credentials", "bn-preview", "bn-confirm", "bn-cancel", "bn-lookup":
+			admin, ok := ginutil.GetAdminID(c)
+			if !ok {
+				return
+			}
+			result, e = s.exchangeOps(c, p, g, action, admin)
+		case "evm-view", "evm-networks", "evm-bind", "evm-remove", "evm-preview", "evm-confirm", "evm-cancel", "evm-lookup":
+			result, e = s.evmCommand(c, action, p, g)
+		case "supplier-networks":
+			if !g.WithdrawalsEnabled() {
+				e = errors.New("keys")
+				break
+			}
+			result, e = g.SupplierRoutes(ctx)
+		case "exchange", "exchange-credentials", "exchange-preview":
+			if action == "exchange-credentials" && p.Revision == 0 {
+				p.SupplierKeyHash = g.SupplierKeyHash()
+			}
+			result, e = s.exchangeCommand(c, p, action)
 		case "bitget-view":
 			result, e = fundingapp.NewBitgetService(s.db).View(id)
 		case "bitget-credentials":
@@ -115,7 +165,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		case "view":
 			var orders []d.FundingOrder
 			orders, e = s.db.FundingHistory(id)
-			result = gin.H{"settings": p, "configured": p.Secrets != "", "bitget_configured": p.BitgetSecrets != "", "orders": orders}
+			result = gin.H{"settings": p, "configured": p.Secrets != "", "binance_configured": p.BinanceSecrets != "", "exchange_configured": p.ExchangeSecrets != "", "bitget_configured": p.BitgetSecrets != "", "orders": orders}
 		case "save":
 			var in settings
 			if e = c.ShouldBindJSON(&in); e == nil {
@@ -156,7 +206,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 			readings["okx"] = okx
 			result = readings
 		default:
-			var in struct{ ID, USD string }
+			var in struct{ ID, USD, Chain string }
 			if e = c.ShouldBindJSON(&in); e != nil {
 				break
 			}
@@ -183,14 +233,18 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 					}
 					break
 				}
-				_, e = s.start(ctx, p, g, n, false, key)
+				_, e = s.startOnChain(ctx, p, g, n, false, key, in.Chain)
 				break
 			}
 			if row.ID != key {
 				e = errors.New("state")
 				break
 			}
-			if action == "confirm" && !row.Automatic {
+			if action == "recheck-recipient" {
+				e = s.recheckRecipient(ctx, p, g, row)
+				break
+			}
+			if action == "confirm" && (!row.Automatic || row.ReviewRequired) {
 				e = s.pay(ctx, p, g, row)
 				break
 			}
@@ -209,9 +263,17 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 			e = errors.New("state")
 		}
 		if e != nil {
+			var rejection *d.BinanceRejection
+			if errors.As(e, &rejection) {
+				response.Error(c, response.CodeBadRequest, i18n.T(i18n.ResolveLocale(c), "error.bn_rejected")+" ["+strconv.Itoa(rejection.Code)+"]")
+				return
+			}
 			var readErr *gw.BitgetReadError
 			if errors.As(e, &readErr) {
 				key := "error.bitget_read"
+				if readErr.Service == "exchange" {
+					key = "error.exchange_read"
+				}
 				if readErr.Service == "polygon" {
 					key = "error.polygon_read"
 				}
@@ -229,11 +291,33 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 				response.Error(c, response.CodeBadRequest, msg)
 				return
 			}
+			if e.Error() == "exchange_balance" || e.Error() == "exchange_read" || e.Error() == "exchange_mismatch" {
+				ginutil.RespondError(c, response.CodeBadRequest, "error."+e.Error(), nil)
+				return
+			}
+			switch e.Error() {
+			case "bn_state", "bn_read", "bn_amount", "bn_permission", "bn_whitelist", "bn_changed", "bn_unknown", "bn_travel", "book_entry", "evm_network":
+				ginutil.RespondError(c, response.CodeBadRequest, "error."+e.Error(), nil)
+				return
+			}
 			key := "error.funding_request"
 			if strings.HasPrefix(action, "bitget-") {
 				key = "error.bitget_request"
 			}
+			if strings.HasPrefix(action, "evm-") {
+				key = "error.evm_request"
+				switch e.Error() {
+				case "evm_binding", "evm_amount", "evm_balance", "evm_network", "evm_active":
+					key = "error." + e.Error()
+				case "keys":
+					key = "error.funding_keys"
+				}
+				ginutil.RespondError(c, response.CodeBadRequest, key, nil)
+				return
+			}
 			switch e.Error() {
+			case "supplier_addresses":
+				key = "error.supplier_addresses"
 			case "bitget_credentials":
 				key = "error.bitget_credentials"
 			case "withdrawal in flight":
@@ -266,6 +350,82 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 	}
 }
 
+func (s *Service) evmCommand(c *gin.Context, action string, p d.FundingPolicy, g gw.Client) (any, error) {
+	wallet := fundingapp.NewEVMService(s.db, g, p)
+	if action == "evm-lookup" && p.BitgetSecrets != "" {
+		reader, err := s.bitgetReader(p)
+		if err == nil {
+			wallet.SetWalletReader(reader)
+		}
+	}
+	if p.ExchangeSecrets != "" {
+		if reader, e := s.exchangeReader(p); e == nil {
+			wallet.SetDeposits(reader)
+		}
+	}
+	ctx := c.Request.Context()
+	switch action {
+	case "evm-view":
+		return wallet.View()
+	case "evm-remove":
+		return nil, wallet.Remove(c.Param("binding"))
+	case "evm-networks":
+		asset := strings.TrimSpace(c.Query("asset"))
+		if g.Keys.Key == "" {
+			return nil, errors.New("keys")
+		}
+		networks, err := g.EVMNetworks(ctx, asset)
+		if err != nil || len(networks) == 0 {
+			return gin.H{"networks": networks}, err
+		}
+		balance, err := g.EVMAvailable(ctx, asset)
+		result := gin.H{"networks": networks, "available": balance}
+		if p.ExchangeAddress != "" && err == nil {
+			allowed := []string{}
+			routes, e := gw.NewExchangeReader(s.client, gw.Credentials{}).Routes(ctx, asset)
+			if e == nil {
+				for _, n := range networks {
+					for _, route := range routes {
+						if route.Accepts(asset, n.Chain, n.Contract) {
+							allowed = append(allowed, n.Chain)
+						}
+					}
+				}
+			}
+			result["exchange_chains"] = allowed
+		}
+		return result, err
+	case "evm-bind":
+		var in struct {
+			Label, Address, Asset string
+			Networks              []d.EVMNetwork
+			Acknowledged          bool
+		}
+		if err := c.ShouldBindJSON(&in); err != nil {
+			return nil, err
+		}
+		return nil, wallet.Bind(ctx, in.Label, in.Address, in.Asset, in.Networks, in.Acknowledged)
+	}
+	var in struct {
+		ID, Binding, Amount string
+		ExchangeOnly        bool
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(in.ID)
+	if err != nil || id == uuid.Nil {
+		return nil, errors.New("id")
+	}
+	if action == "evm-preview" && in.ExchangeOnly {
+		dest, err := s.db.EVMBinding(p.ConnectionID, g.AccountFingerprint(), in.Binding)
+		if err != nil || p.ExchangeAddress == "" || !strings.EqualFold(dest.Address, p.ExchangeAddress) {
+			return nil, errors.New("exchange_mismatch")
+		}
+	}
+	return wallet.Command(ctx, action, strings.ReplaceAll(id.String(), "-", ""), in.Binding, in.Amount)
+}
+
 func (s *Service) bitgetCommand(c *gin.Context, action string, p d.FundingPolicy, g gw.Client) (any, error) {
 	// All money and recipient details on confirmation come from the saved preview.
 	var in struct{ ID, Amount string }
@@ -279,6 +439,12 @@ func (s *Service) bitgetCommand(c *gin.Context, action string, p d.FundingPolicy
 	key := strings.ReplaceAll(id.String(), "-", "")
 	ctx := c.Request.Context()
 	wallet := fundingapp.NewBitgetService(s.db)
+	if action != "bitget-preview" {
+		row, err := s.db.BitgetByID(p.ConnectionID, key)
+		if err != nil || row.BindingID != "" {
+			return nil, errors.New("state")
+		}
+	}
 	switch action {
 	case "bitget-preview":
 		return wallet.Preview(ctx, p, g, key, in.Amount)
@@ -294,4 +460,268 @@ func (s *Service) bitgetCommand(c *gin.Context, action string, p d.FundingPolicy
 		return wallet.CheckReceipt(ctx, p.ConnectionID, g, reader, key)
 	}
 	return nil, errors.New("state")
+}
+
+func (s *Service) exchangeReader(p d.FundingPolicy) (*gw.ExchangeReader, error) {
+	if p.ExchangeSecrets == "" {
+		return nil, errors.New("exchange_read")
+	}
+	raw, e := s.c.SiteConnectionService.DecryptSecret(p.ExchangeSecrets)
+	var keys gw.Credentials
+	if e != nil || json.Unmarshal([]byte(raw), &keys) != nil {
+		return nil, errors.New("exchange_read")
+	}
+	return gw.NewExchangeReader(s.client, keys), nil
+}
+
+func (s *Service) exchangeCommand(c *gin.Context, p d.FundingPolicy, action string) (any, error) {
+	ctx := c.Request.Context()
+	if action == "exchange-credentials" {
+		var in struct {
+			gw.Credentials
+			Revision uint
+		}
+		if c.ShouldBindJSON(&in) != nil || in.Revision != p.Revision {
+			return nil, errors.New("exchange_read")
+		}
+		for _, v := range []string{in.Key, in.Secret, in.Passphrase} {
+			if v == "" || len(v) > 512 || strings.TrimSpace(v) != v || strings.ContainsAny(v, "\r\n") {
+				return nil, errors.New("exchange_read")
+			}
+		}
+		if _, e := gw.NewExchangeReader(s.client, in.Credentials).Balance(ctx, "USDT"); e != nil {
+			return nil, e
+		}
+		raw, e := json.Marshal(in.Credentials)
+		if e != nil {
+			return nil, e
+		}
+		p.ExchangeSecrets, e = crypto.Encrypt(crypto.DeriveKey(s.c.Config.App.SecretKey), string(raw))
+		if e != nil {
+			return nil, e
+		}
+		return nil, s.db.SaveFundingPolicy(p)
+	}
+	coin := c.DefaultQuery("asset", "USDT")
+	chain := c.Query("chain")
+	var draft struct {
+		Asset, Chain, Amount, Address, Binding string
+		Revision                               uint
+	}
+	var saved d.EVMBinding
+	if action == "exchange-preview" {
+		if c.ShouldBindJSON(&draft) != nil || draft.Revision != p.Revision || !fundingapp.ValidEVMAddress(draft.Address) || strings.EqualFold(p.ExchangeAddress, draft.Address) || isSupplierRecipient(p, draft.Address) {
+			return nil, errors.New("address")
+		}
+		coin, chain = draft.Asset, draft.Chain
+		if draft.Binding != "" {
+			var err error
+			saved, err = s.db.EVMBinding(p.ConnectionID, bitgetBook, draft.Binding)
+			if err != nil || saved.Address != draft.Address || saved.Asset != coin || saved.Chain != chain {
+				return nil, errors.New("book_entry")
+			}
+		} else if !strings.EqualFold(p.BitgetAddress, draft.Address) {
+			return nil, errors.New("address")
+		} else {
+			draft.Address = p.BitgetAddress
+		}
+	}
+	r, err := s.exchangeReader(p)
+	if err != nil {
+		return nil, err
+	}
+	balance, err := r.Balance(ctx, coin)
+	if err != nil {
+		return nil, err
+	}
+	routes, err := r.Routes(ctx, coin)
+	if err != nil {
+		return nil, err
+	}
+	if action == "exchange-preview" {
+		for _, route := range routes {
+			if route.Chain != chain || draft.Binding != "" && route.Contract != saved.Contract || !route.Withdraw || strings.EqualFold(draft.Address, route.Contract) {
+				continue
+			}
+			n, e := number(draft.Amount, int32(route.Scale))
+			step, _ := decimal.NewFromString(route.Step)
+			min, _ := decimal.NewFromString(route.Minimum)
+			fee, _ := decimal.NewFromString(route.Fee)
+			bal, _ := decimal.NewFromString(balance)
+			if e != nil || n.LessThan(min) || n.LessThanOrEqual(fee) || step.IsPositive() && !n.Mod(step).IsZero() {
+				return nil, errors.New("amount")
+			}
+			if n.Add(fee).GreaterThan(bal) {
+				return nil, errors.New("exchange_balance")
+			}
+			return gin.H{"preview_only": true, "asset": coin, "chain": chain, "address": draft.Address, "amount": n.String(), "fee": fee.String(), "available": balance, "contract": route.Contract}, nil
+		}
+		return nil, errors.New("exchange_mismatch")
+	}
+	result := gin.H{"available": balance, "routes": routes, "asset": coin}
+	if chain == "" {
+		return result, nil
+	}
+	for _, route := range routes {
+		if route.Chain == chain && route.Deposit {
+			addr, err := r.Address(ctx, coin, chain)
+			if err != nil {
+				return nil, err
+			}
+			result["address"] = addr
+			result["matches"] = strings.EqualFold(addr, p.ExchangeAddress)
+			return result, nil
+		}
+	}
+	return nil, errors.New("exchange_mismatch")
+}
+
+const bitgetBook = "preview:bitget"
+
+func (s *Service) exchangeOps(c *gin.Context, p d.FundingPolicy, g gw.Client, action string, admin uint) (any, error) {
+	ctx := c.Request.Context()
+	if admin == 0 || !g.Active && action != "bn-view" && action != "bn-lookup" && action != "bn-cancel" {
+		return nil, errors.New("bn_state")
+	}
+	if action == "bn-credentials" {
+		var in struct {
+			Key, Secret string
+			Revision    uint
+		}
+		if c.ShouldBindJSON(&in) != nil || p.Revision != in.Revision {
+			return nil, errors.New("bn_state")
+		}
+		for _, v := range []string{in.Key, in.Secret} {
+			if len(v) == 0 || len(v) > 512 || strings.ContainsAny(v, " \t\r\n") {
+				return nil, errors.New("bn_read")
+			}
+		}
+		keys := gw.Credentials{Key: in.Key, Secret: in.Secret}
+		enabled, e := gw.NewBinance(s.client, keys).Access(ctx)
+		if e != nil {
+			return nil, e
+		}
+		raw, e := json.Marshal(keys)
+		if e != nil {
+			return nil, e
+		}
+		p.BinanceSecrets, e = crypto.Encrypt(crypto.DeriveKey(s.c.Config.App.SecretKey), string(raw))
+		if e != nil {
+			return nil, e
+		}
+		if p.Revision == 0 {
+			p.SupplierKeyHash = g.SupplierKeyHash()
+		}
+		return gin.H{"enabled": enabled}, s.db.SaveFundingPolicy(p)
+	}
+	if strings.HasPrefix(action, "book-") && c.Param("source") == "bitget" {
+		return s.book(c, p, action, nil)
+	}
+	if strings.HasPrefix(action, "book-") && c.Param("source") != "binance" {
+		return nil, errors.New("book_entry")
+	}
+	service, e := s.binanceService(p, action == "bn-lookup")
+	if e != nil {
+		return nil, e
+	}
+	if strings.HasPrefix(action, "book-") {
+		return s.book(c, p, action, service.API)
+	}
+	var in fundingapp.BinanceInput
+	if action != "bn-view" && c.ShouldBindJSON(&in) != nil {
+		return nil, errors.New("bn_state")
+	}
+
+	return service.Command(ctx, action, in, admin)
+}
+func (s *Service) book(c *gin.Context, p d.FundingPolicy, action string, bn fundingapp.BinanceAPI) (any, error) {
+	ctx := c.Request.Context()
+	acct := bitgetBook
+	if bn != nil {
+		acct = bn.Account()
+	}
+	switch action {
+	case "book-list":
+		return s.db.EVMBindings(p.ConnectionID, acct)
+	case "book-remove":
+		return nil, s.db.RemoveEVMBinding(p.ConnectionID, acct, c.Param("binding"))
+	}
+	invalid := errors.New("book_entry")
+	var in struct {
+		Label, Address, Chain, Asset, Contract string
+		Acknowledged                           bool
+	}
+	in.Asset = c.Query("asset")
+	if action == "book-add" {
+		if c.ShouldBindJSON(&in) != nil || !in.Acknowledged {
+			return nil, invalid
+		}
+		in.Label = strings.TrimSpace(in.Label)
+		if !fundingapp.ValidBookEntry(in.Label, in.Address, p) || strings.EqualFold(in.Address, in.Contract) || bn == nil && strings.EqualFold(in.Address, p.ExchangeAddress) {
+			return nil, invalid
+		}
+	}
+	var nets []d.BinanceNetwork
+	var balance string
+	if bn != nil {
+		var e error
+		nets, balance, e = bn.Networks(ctx, in.Asset)
+		if e != nil {
+			return nil, e
+		}
+	} else {
+		routes, e := gw.NewExchangeReader(s.client, gw.Credentials{}).Routes(ctx, in.Asset)
+		if e != nil {
+			return nil, e
+		}
+		for _, r := range routes {
+			if r.Withdraw {
+				nets = append(nets, d.BinanceNetwork{Chain: r.Chain, Contract: r.Contract, Minimum: r.Minimum, Fee: r.Fee})
+			}
+		}
+	}
+	if len(nets) == 0 {
+		return nil, errors.New("evm_network")
+	}
+	if action == "book-networks" {
+		return gin.H{"networks": nets, "available": balance}, nil
+	}
+	for _, n := range nets {
+		if n.Chain != in.Chain || n.Contract != in.Contract {
+			continue
+		}
+		entry := d.EVMBinding{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), ConnectionID: p.ConnectionID, Account: acct, Label: in.Label, Address: strings.ToLower(in.Address), Asset: in.Asset, Chain: n.Chain, Contract: n.Contract}
+		if bn != nil {
+			if e := bn.Allowed(ctx, entry); e != nil {
+				return nil, e
+			}
+		}
+		if err := s.db.SaveEVMBindings([]d.EVMBinding{entry}); err != nil {
+			return nil, invalid
+		}
+		return entry, nil
+	}
+	return nil, invalid
+}
+
+func (s *Service) binanceService(p d.FundingPolicy, readers bool) (fundingapp.BinanceService, error) {
+	if p.BinanceSecrets == "" {
+		return fundingapp.BinanceService{}, errors.New("bn_read")
+	}
+	raw, e := s.c.SiteConnectionService.DecryptSecret(p.BinanceSecrets)
+	var keys gw.Credentials
+	if e != nil || json.Unmarshal([]byte(raw), &keys) != nil {
+		return fundingapp.BinanceService{}, errors.New("bn_read")
+	}
+	api := gw.NewBinance(s.client, keys)
+	service := fundingapp.BinanceService{DB: s.db, API: api, Policy: p}
+	if readers {
+		if reader, e := s.exchangeReader(p); e == nil {
+			service.Deposits = reader
+		}
+		if reader, e := s.bitgetReader(p); e == nil {
+			service.Reader = reader
+		}
+	}
+	return service, nil
 }

@@ -83,7 +83,7 @@ func (g Client) Request(ctx context.Context, origin, path string, body any, key 
 	default:
 		return errors.New("origin")
 	}
-	diagnose := origin == exchange && (path == balancePath || path == currencyPath || withdrawalPath(path))
+	diagnose := origin == exchange && (strings.HasPrefix(path, "/api/v5/asset/balances?ccy=") || strings.HasPrefix(path, "/api/v5/asset/currencies?ccy=") || withdrawalPath(path))
 	resp, err := g.client.Do(req)
 	if err != nil {
 		if diagnose {
@@ -178,6 +178,12 @@ type Invoice struct {
 }
 
 func (g Client) Invoice(ctx context.Context, id string, selectNetwork bool) (Invoice, error) {
+	return g.invoice(ctx, id, selectNetwork, true, "polygon")
+}
+func (g Client) CurrentInvoice(ctx context.Context, id string) (Invoice, error) {
+	return g.invoice(ctx, id, false, false, "")
+}
+func (g Client) invoice(ctx context.Context, id string, selectNetwork, allowSwitch bool, name string) (Invoice, error) {
 	var env struct {
 		Code int `json:"status_code"`
 		Data Invoice
@@ -186,14 +192,14 @@ func (g Client) Invoice(ctx context.Context, id string, selectNetwork bool) (Inv
 	var body any
 	if selectNetwork {
 		path = "/pay/switch-network"
-		body = map[string]string{"trade_id": id, "token": "USDT", "network": "polygon"}
+		body = map[string]string{"trade_id": id, "token": "USDT", "network": name}
 	}
 	err := g.Request(ctx, CashierOrigin, path, body, "", &env)
 	if err == nil && (env.Code != 200 || env.Data.Trade != id) {
 		err = errors.New("invoice")
 	}
-	if err == nil && !selectNetwork && env.Data.Status == 4 {
-		return g.Invoice(ctx, id, true)
+	if err == nil && allowSwitch && !selectNetwork && env.Data.Status == 4 {
+		return g.invoice(ctx, id, true, false, name)
 	}
 	return env.Data, err
 }

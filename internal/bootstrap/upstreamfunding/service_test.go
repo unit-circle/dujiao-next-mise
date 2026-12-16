@@ -83,7 +83,7 @@ func setup(t *testing.T) *fixture {
 				var body map[string]string
 				json.NewDecoder(r.Body).Decode(&body)
 				f.clientID = body["clientId"]
-				if body["amt"] != "85" || body["toAddr"] != testAddress || body["ccy"] != "USDT" || body["chain"] != "USDT-Polygon" {
+				if body["amt"] != "85" || body["toAddr"] != f.receiver || body["ccy"] != "USDT" || body["chain"] != "USDT-Polygon" {
 					t.Errorf("wrong withdrawal: %v", body)
 				}
 				if f.loseResponse {
@@ -162,6 +162,186 @@ func (f *fixture) row(t *testing.T) d.FundingOrder {
 		t.Fatal(e)
 	}
 	return o
+}
+
+func TestSupplierUsesNewInvoiceOnConsecutiveOrders(t *testing.T) {
+	f := setup(t)
+	p := f.config(t, true)
+	ctx := t.Context()
+	second := "0x2222222222222222222222222222222222222222"
+	extra := []string{second}
+	if err := f.s.configure(ctx, f.id, settings{Revision: p.Revision, ExtraAddresses: &extra, Enabled: true, Threshold: "20", Target: "100", AutoLimit: "90"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.s.db.FundingPolicy(f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := func() {
+		if err := f.s.tick(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	first := f.row(t)
+	tick()
+	f.upstreamState = "CREDITED"
+	tick()
+	if f.paid.Load() != 1 || f.row(t).ID != "" {
+		t.Fatal("first topup not settled")
+	}
+	f.key = ""
+	f.receiver = second
+	f.upstreamState = "PENDING"
+	original := f.s.client.Transport
+	f.s.client.Transport = mockRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "gmpay.getcodex.plus" {
+			if !strings.HasSuffix(r.URL.Path, "/second-trade") {
+				t.Fatal("prior trade reused")
+			}
+			r.URL.Path = strings.ReplaceAll(r.URL.Path, "second-trade", "mock-trade")
+		}
+		resp, err := original.RoundTrip(r)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		resp.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(string(raw), "mock-trade", "second-trade")))
+		return resp, err
+	})
+	tick()
+	next := f.row(t)
+	if next.ID == first.ID || next.Address != second || next.TradeID == first.TradeID || next.State != "ready" {
+		t.Fatal("second invoice not independent")
+	}
+	tick()
+	if f.paid.Load() != 2 || f.row(t).State != "sent" {
+		t.Fatal("second topup missing")
+	}
+}
+
+func TestSupplierRotation(t *testing.T) {
+	const second = "0x2222222222222222222222222222222222222222"
+	const last = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, scenario := range []string{"manual", "automatic", "changed", "unknown", "changed_after_hold", "changed_during_balance", "unavailable", "expired", "foreign_trade"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := setup(t)
+			auto := scenario != "manual"
+			p := f.config(t, auto)
+			ctx := t.Context()
+			extras := []string{second}
+			for _, digit := range []string{"3", "4", "5", "6", "7", "8", "9", "a"} {
+				extras = append(extras, "0x"+strings.Repeat(digit, 40))
+			}
+			save := func() {
+				input := settings{Revision: p.Revision, ExtraAddresses: &extras, Enabled: auto, Threshold: "20", Target: "100", AutoLimit: "90"}
+				if err := f.s.configure(ctx, f.id, input); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				p, err = f.s.db.FundingPolicy(f.id)
+				if err != nil || len(p.ExtraAddresses) != 9 || p.Address != testAddress {
+					t.Fatal("pool not persisted", err)
+				}
+			}
+			held := scenario == "unknown" || scenario == "changed_after_hold"
+			if !held {
+				save()
+			}
+			f.receiver = last
+			g, err := f.s.gateway(f.id, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if auto {
+				err = f.s.tick(ctx, p)
+			} else {
+				_, err = f.s.start(ctx, p, g, decimal.NewFromInt(85), false, "12345678901234567890123456789012")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := f.row(t)
+			if row.Address != last || f.paid.Load() != 0 {
+				t.Fatal("preview did not preserve invoice address")
+			}
+			if held {
+				if row.State != "blocked" || row.Issue != "supplier_unlisted" {
+					t.Fatal(row.State, row.Issue)
+				}
+				if err = f.s.recheckRecipient(ctx, p, g, row); err == nil {
+					t.Fatal("unapproved recheck")
+				}
+				save()
+				if scenario == "changed_after_hold" {
+					f.receiver = second
+				}
+				if err = f.s.recheckRecipient(ctx, p, g, row); err != nil {
+					t.Fatal(err)
+				}
+				if err = f.s.tick(ctx, p); err != nil || f.calls != 1 || f.paid.Load() != 0 {
+					t.Fatal("review triggered payment or new trade", err)
+				}
+				row = f.row(t)
+				if scenario == "changed_after_hold" {
+					if row.Issue != "supplier_changed" || row.State != "blocked" {
+						t.Fatal(row.State, row.Issue)
+					}
+					return
+				}
+				if !row.ReviewRequired {
+					t.Fatal("missing manual review")
+				}
+			}
+			if row.State != "ready" {
+				t.Fatal(row.State, row.Issue)
+			}
+			if scenario == "changed" {
+				f.receiver = second
+			}
+			if scenario == "expired" {
+				row.Expires = time.Now().Add(-time.Minute)
+			}
+			original := f.s.client.Transport
+			f.s.client.Transport = mockRoundTrip(func(r *http.Request) (*http.Response, error) {
+				if scenario == "changed_during_balance" && r.URL.Path == "/api/v5/asset/balances" {
+					f.receiver = second
+				}
+				if r.URL.Host == "gmpay.getcodex.plus" && r.Method != "GET" {
+					t.Fatal("mutating the cashier during confirmation")
+				}
+				if strings.HasPrefix(r.URL.Path, "/pay/checkout-counter-resp/") {
+					if scenario == "unavailable" {
+						return nil, errors.New("cashier unavailable")
+					}
+					if scenario == "foreign_trade" {
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status_code":200,"data":{"trade_id":"foreign"}}`))}, nil
+					}
+				}
+				return original.RoundTrip(r)
+			})
+			if scenario == "automatic" {
+				err = f.s.tick(ctx, p)
+			} else {
+				err = f.s.pay(ctx, p, g, row)
+			}
+			switch scenario {
+			case "changed", "changed_during_balance", "expired":
+				if err != nil || f.row(t).State != "blocked" || f.paid.Load() != 0 {
+					t.Fatal("changed or expired order sent", err)
+				}
+			case "unavailable", "foreign_trade":
+				if err == nil || f.paid.Load() != 0 {
+					t.Fatal("missing or invalid invoice was accepted")
+				}
+			default:
+				if err != nil || f.paid.Load() != 1 || f.row(t).State != "sent" || f.row(t).Address != last {
+					t.Fatal("did not send to current address", err)
+				}
+			}
+		})
+	}
 }
 
 func TestBackgroundWalletBatchOnlyReadsWithdrawal(t *testing.T) {
@@ -317,5 +497,52 @@ func TestManualFundingChecksBeforePay(t *testing.T) {
 				t.Fatal("shortage excludes fee")
 			}
 		})
+	}
+}
+
+func TestManualSupplierChainAndRecheck(t *testing.T) {
+	f := setup(t)
+	p := f.config(t, false)
+	ctx := t.Context()
+	transport := f.s.client.Transport
+	const ct = "0x55d398326f99059ff775485246999027b3197955"
+	selected := false
+	f.s.client.Transport = mockRoundTrip(func(r *http.Request) (*http.Response, error) {
+		var reply string
+		switch r.URL.Path {
+		case "/payments/gmpay/v1/config":
+			reply = `{"status_code":200,"data":{"supported_assets":[{"network":"binance","tokens":["USDT"],"token_details":{"USDT":{"contract_address":"` + ct + `"}}}]}}`
+		case "/api/v5/asset/currencies":
+			reply = `{"code":"0","data":[{"ccy":"USDT","chain":"USDT-BSC","ctAddr":"` + ct + `","canWd":true,"fee":"0.02","minWd":"1","maxWd":"100","wdTickSz":"6"}]}`
+		case "/pay/checkout-counter-resp/mock-trade":
+			if selected {
+				return transport.RoundTrip(r)
+			} // cashier changed back to Polygon
+			reply = `{"status_code":200,"data":{"trade_id":"mock-trade","status":4}}`
+		case "/pay/switch-network":
+			var in map[string]string
+			if json.NewDecoder(r.Body).Decode(&in) != nil || in["network"] != "binance" || in["token"] != "USDT" || in["trade_id"] != "mock-trade" {
+				t.Fatal("bad switch")
+			}
+			selected = true
+			reply = `{"status_code":200,"data":{"trade_id":"mock-trade","status":1,"currency":"USD","amount":85,"actual_amount":85,"network":"binance","token":"USDT","receive_address":"` + testAddress + `","expiration_time":4102444800000}}`
+		default:
+			return transport.RoundTrip(r)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply)), Header: make(http.Header)}, nil
+	})
+	g, e := f.s.gateway(f.id, p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.s.startOnChain(ctx, p, g, decimal.NewFromInt(85), false, "bad", "USDT-Plasma"); e == nil || f.calls != 0 {
+		t.Fatal("unsupported chain accepted")
+	}
+	row, e := f.s.startOnChain(ctx, p, g, decimal.NewFromInt(85), false, "manual", "USDT-BSC")
+	if e != nil || row.State != "ready" || row.Chain != "USDT-BSC" || row.Fee != "0.02" || !selected {
+		t.Fatalf("bad route %v %v", row, e)
+	}
+	if e = f.s.pay(ctx, p, g, row); e != nil || f.row(t).State != "blocked" || f.paid.Load() != 0 {
+		t.Fatal("cashier network changed but was not blocked")
 	}
 }

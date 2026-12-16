@@ -39,7 +39,7 @@ func (s *BitgetService) CheckReceipt(ctx context.Context, conn uint, exchange Ex
 	from := row.State
 	row.ReceiptAttempt++
 	row.ReceiptState = "pending"
-	proofs, lookupErr := readWalletReceipt(ctx, &row, exchange, wallet)
+	proofs, lookupErr := readWalletReceipt(ctx, &row, exchange, wallet, s.Deposits)
 	checked := time.Now().UTC()
 	row.ReceiptCheckedAt = &checked
 	if lookupErr != nil {
@@ -74,8 +74,12 @@ func (s *BitgetService) checkedRow(conn uint, key string, err error) (d.BitgetWi
 	return s.bitgetOrder(conn, key)
 }
 
-func readWalletReceipt(ctx context.Context, row *d.BitgetWithdrawal, exchange ExchangeReceiptReader, wallet WalletReceiptReader) ([]string, error) {
-	if row.State == "completed" && wallet == nil {
+func readWalletReceipt(ctx context.Context, row *d.BitgetWithdrawal, exchange ExchangeReceiptReader, wallet WalletReceiptReader, deposits ...ExchangeDeposits) ([]string, error) {
+	if !row.ToExchange && row.BindingID != "" && !row.CanCheckPolygon() && row.State == "completed" {
+		row.ReceiptState = "exchange_only"
+		return nil, nil
+	}
+	if !row.ToExchange && row.State == "completed" && wallet == nil {
 		row.ReceiptState = "unconfigured"
 		return nil, nil
 	}
@@ -97,6 +101,23 @@ func readWalletReceipt(ctx context.Context, row *d.BitgetWithdrawal, exchange Ex
 			(row.State == "completed" && (row.WithdrawalID == "" || receipt.State != "2")) {
 			return nil, errors.New("exchange receipt mismatch")
 		}
+		if row.BindingID == "" && receipt.State == "2" {
+			if receipt.Amt != "" {
+				n, e := d.ParseAmount(receipt.Amt, 6)
+				if e != nil || n.String() != row.Net {
+					return nil, errors.New("wallet amount mismatch")
+				}
+			}
+			if receipt.Ccy != "" && receipt.Ccy != "USDT" || receipt.Chain != "" && !strings.EqualFold(receipt.Chain, row.Chain) || receipt.To != "" && !strings.EqualFold(receipt.To, row.Address) {
+				return nil, errors.New("wallet destination mismatch")
+			}
+		}
+		if row.BindingID != "" && receipt.State == "2" {
+			amt, parseErr := d.ParseAmount(receipt.Amt, 18)
+			if parseErr != nil || amt.String() != row.Net || receipt.Ccy != row.Asset || receipt.Chain != row.Chain || !strings.EqualFold(receipt.To, row.Address) {
+				return nil, errors.New("exchange transfer mismatch")
+			}
+		}
 		row.WithdrawalID, row.OKXState, row.Issue = receipt.WdID, receipt.State, ""
 		if polygonTxID.MatchString(receipt.TxID) {
 			row.TxID = strings.ToLower(receipt.TxID)
@@ -117,6 +138,33 @@ func readWalletReceipt(ctx context.Context, row *d.BitgetWithdrawal, exchange Ex
 			return nil, nil
 		}
 	}
+	return readDestination(ctx, row, wallet, deposits...)
+}
+
+func readDestination(ctx context.Context, row *d.BitgetWithdrawal, wallet WalletReceiptReader, deposits ...ExchangeDeposits) ([]string, error) {
+	if row.ToExchange {
+		if len(deposits) == 0 || deposits[0] == nil {
+			row.ReceiptState = "unconfigured"
+			return nil, nil
+		}
+		if !polygonTxID.MatchString(row.TxID) {
+			return nil, nil
+		}
+		state, at, err := deposits[0].Deposit(ctx, *row)
+		if err != nil {
+			return nil, err
+		}
+		row.ReceiptState = state
+		if state != "received" {
+			return nil, nil
+		}
+		row.ReceivedAt = &at
+		return []string{"bitget:" + strings.ToLower(row.TxID)}, nil
+	}
+	if row.BindingID != "" && !row.CanCheckPolygon() {
+		row.ReceiptState = "exchange_only"
+		return nil, nil
+	}
 	if wallet == nil {
 		row.ReceiptState = "unconfigured"
 		return nil, nil
@@ -128,7 +176,7 @@ func readWalletReceipt(ctx context.Context, row *d.BitgetWithdrawal, exchange Ex
 	if err != nil || tx == nil {
 		return nil, err
 	}
-	if !strings.EqualFold(tx.TxID, row.TxID) || tx.Chain != "polygon" || !strings.EqualFold(row.Chain, "USDT-Polygon") {
+	if !strings.EqualFold(tx.TxID, row.TxID) || tx.Chain != "polygon" || !row.CanCheckPolygon() {
 		row.ReceiptState = "mismatch"
 		return nil, nil
 	}
@@ -180,7 +228,7 @@ func matchingWalletLogs(row d.BitgetWithdrawal, tx *d.WalletTransaction) []strin
 
 func nextReceiptCheck(row d.BitgetWithdrawal, now time.Time) *time.Time {
 	switch row.ReceiptState {
-	case "received", "mismatch", "failed", "not_sent":
+	case "received", "mismatch", "failed", "not_sent", "exchange_only":
 		return nil
 	}
 	delay := 30 * time.Second

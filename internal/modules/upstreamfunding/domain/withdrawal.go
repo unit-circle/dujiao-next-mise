@@ -30,6 +30,10 @@ func ParseAmount(v string, precision int32) (decimal.Decimal, error) {
 }
 
 type WithdrawalReceipt struct {
+	Ccy   string `json:"ccy,omitempty"`
+	Chain string `json:"chain,omitempty"`
+	Amt   string `json:"amt,omitempty"`
+	To    string `json:"to,omitempty"`
 	WdID  string `json:"wdId"`
 	State string `json:"state"`
 	TxID  string `json:"txId,omitempty"`

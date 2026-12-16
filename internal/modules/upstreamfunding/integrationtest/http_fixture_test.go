@@ -74,7 +74,7 @@ func newFundingHTTPFixture(t *testing.T) *fundingHTTPFixture {
 		}
 		return nil, fmt.Errorf("unexpected mock request %s %s", r.Method, r.URL)
 	})
-	require.NoError(t, db.AutoMigrate(&conn.Connection{}, &d.FundingPolicy{}, &d.FundingOrder{}, &d.BitgetWithdrawal{}))
+	require.NoError(t, db.AutoMigrate(&conn.Connection{}, &d.FundingPolicy{}, &d.FundingOrder{}, &d.BitgetWithdrawal{}, &d.EVMBinding{}, &d.BinanceOrder{}))
 	cfg := &config.Config{}
 	cfg.App.SecretKey = "mock-local-test-key"
 	token, err := crypto.Encrypt(crypto.DeriveKey(cfg.App.SecretKey), "fake-supplier")
@@ -84,6 +84,7 @@ func newFundingHTTPFixture(t *testing.T) *fundingHTTPFixture {
 	require.NoError(t, connectionStore.Create(&row))
 	services := &container.Container{Config: cfg, SiteConnectionService: site.NewService(connectionStore, cfg.App.SecretKey, "")}
 	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("admin_id", uint(7)); c.Next() })
 	upstreamfunding.Register(router.Group("/admin"), services)
 	return &fundingHTTPFixture{id: row.ID, path: fmt.Sprintf("/admin/upstream-funding/%d", row.ID), router: router, store: store.New(db)}
 }

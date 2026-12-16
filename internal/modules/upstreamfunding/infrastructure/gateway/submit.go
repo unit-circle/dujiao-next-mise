@@ -48,9 +48,12 @@ func (e *BalanceError) WithdrawalFailure() (issue string, definitive bool) {
 }
 
 func (g Client) SubmitWithdrawal(ctx context.Context, clientID, address, chain, net string) (string, error) {
+	return g.submitAsset(ctx, clientID, address, chain, net, "USDT")
+}
+func (g Client) submitAsset(ctx context.Context, clientID, address, chain, net, asset string) (string, error) {
 	var rows []struct{ WdID, ClientID string }
 	err := g.OKX(ctx, "/api/v5/asset/withdrawal", map[string]string{
-		"ccy": "USDT", "dest": "4", "amt": net, "chain": chain, "toAddr": address, "clientId": clientID,
+		"ccy": asset, "dest": "4", "amt": net, "chain": chain, "toAddr": address, "clientId": clientID,
 	}, &rows)
 	if err != nil {
 		return "", err

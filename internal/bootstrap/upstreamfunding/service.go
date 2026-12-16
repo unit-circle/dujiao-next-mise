@@ -53,8 +53,10 @@ func (s *Service) gateway(id uint, p d.FundingPolicy) (gw.Client, error) {
 type settings struct {
 	gw.Credentials
 	Address, Threshold, Target string
-	BitgetAddress              string `json:"bitget_address"`
-	AutoLimit                  string `json:"auto_limit"`
+	ExchangeAddress            string    `json:"exchange_address"`
+	ExtraAddresses             *[]string `json:"extra_addresses"`
+	BitgetAddress              string    `json:"bitget_address"`
+	AutoLimit                  string    `json:"auto_limit"`
 	Enabled                    bool
 	Revision                   uint
 }
@@ -151,10 +153,44 @@ func (s *Service) configure(ctx context.Context, id uint, in settings) error {
 	if err != nil {
 		return err
 	}
+	if in.ExtraAddresses != nil {
+		if len(*in.ExtraAddresses) > 9 || (upstream == "" && len(*in.ExtraAddresses) > 0) {
+			return errors.New("supplier_addresses")
+		}
+		seen := map[string]bool{strings.ToLower(upstream): true}
+		p.ExtraAddresses = []string{}
+		for _, raw := range *in.ExtraAddresses {
+			address := strings.TrimSpace(raw)
+			lower := strings.ToLower(address)
+			if !fundingapp.ValidEVMAddress(address) || seen[lower] {
+				return errors.New("supplier_addresses")
+			}
+			seen[lower] = true
+			p.ExtraAddresses = append(p.ExtraAddresses, address)
+		}
+	} else if !strings.EqualFold(p.Address, upstream) && len(p.ExtraAddresses) > 0 {
+		// Older admin pages cannot display or explicitly retain the other recipients.
+		return errors.New("supplier_addresses")
+	}
 	wallet, err := savedPolygonAddress(p.BitgetAddress, in.BitgetAddress)
 	if err != nil {
 		return err
 	}
+	exchangeAddress, err := savedPolygonAddress(p.ExchangeAddress, in.ExchangeAddress)
+	if err != nil {
+		return err
+	}
+	if exchangeAddress != "" {
+		if !fundingapp.ValidEVMAddress(exchangeAddress) || strings.EqualFold(exchangeAddress, wallet) {
+			return errors.New("address")
+		}
+		for _, addr := range append([]string{upstream}, p.ExtraAddresses...) {
+			if strings.EqualFold(addr, exchangeAddress) || strings.EqualFold(addr, wallet) && wallet != "" {
+				return errors.New("address")
+			}
+		}
+	}
+	p.ExchangeAddress = exchangeAddress
 	if in.Enabled {
 		lo, e1 := number(in.Threshold, 2)
 		hi, e2 := number(in.Target, 2)
@@ -179,14 +215,28 @@ func savedPolygonAddress(saved, input string) (string, error) {
 	if address == "" {
 		return saved, nil
 	}
-	if !d.PolygonRecipient(address) {
+	if !fundingapp.ValidEVMAddress(address) {
 		return "", errors.New("address")
 	}
 	return address, nil
 }
 func (s *Service) start(ctx context.Context, p d.FundingPolicy, g gw.Client, usd decimal.Decimal, auto bool, requestID string) (d.FundingOrder, error) {
-	row := d.FundingOrder{ID: requestID, ConnectionID: p.ConnectionID, Slot: &p.ConnectionID, USD: usd.StringFixed(2), Automatic: auto, State: "preparing", Revision: p.Revision}
-	if !g.Active || p.SupplierKeyHash != g.SupplierKeyHash() || p.Secrets == "" || !gw.AddressPattern.MatchString(p.Address) {
+	return s.startOnChain(ctx, p, g, usd, auto, requestID, "USDT-Polygon")
+}
+func (s *Service) startOnChain(ctx context.Context, p d.FundingPolicy, g gw.Client, usd decimal.Decimal, auto bool, requestID, chain string) (d.FundingOrder, error) {
+	if chain == "" {
+		chain = "USDT-Polygon"
+	}
+	if chain != "USDT-Polygon" {
+		if auto || gw.CashierNetwork(chain) == "" {
+			return d.FundingOrder{}, errors.New("network_limits")
+		}
+		if _, _, e := g.SupplierTerms(ctx, chain, usd); e != nil {
+			return d.FundingOrder{}, e
+		}
+	}
+	row := d.FundingOrder{Chain: chain, ID: requestID, ConnectionID: p.ConnectionID, Slot: &p.ConnectionID, USD: usd.StringFixed(2), Automatic: auto, State: "preparing", Revision: p.Revision}
+	if !g.Active || p.SupplierKeyHash != g.SupplierKeyHash() || p.Secrets == "" || !d.PolygonRecipient(p.Address) {
 		return row, errors.New("setup")
 	}
 	if e := s.db.ReserveFunding(&row); e != nil {
@@ -194,8 +244,23 @@ func (s *Service) start(ctx context.Context, p d.FundingPolicy, g gw.Client, usd
 	}
 	return s.prepare(ctx, p, g, row)
 }
-func checkoutMatches(i gw.Invoice, p d.FundingPolicy, usd decimal.Decimal) error {
-	if i.Status != 1 || i.Currency != "USD" || !i.USD.Equal(usd) || !i.Actual.IsPositive() || !i.Actual.Equal(i.Actual.Round(6)) || i.Token != "USDT" || !strings.EqualFold(i.Network, "polygon") || !gw.AddressPattern.MatchString(i.Address) || !strings.EqualFold(i.Address, p.Address) {
+func isSupplierRecipient(p d.FundingPolicy, address string) bool {
+	if !d.PolygonRecipient(address) {
+		return false
+	}
+	if strings.EqualFold(p.Address, address) {
+		return true
+	}
+	for _, entry := range p.ExtraAddresses {
+		if strings.EqualFold(entry, address) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkoutMatches(i gw.Invoice, usd decimal.Decimal, chain string) error {
+	if i.Status != 1 || i.Currency != "USD" || !i.USD.Equal(usd) || !i.Actual.IsPositive() || !i.Actual.Equal(i.Actual.Round(6)) || i.Token != "USDT" || gw.CashierNetwork(chain) == "" || !strings.EqualFold(i.Network, gw.CashierNetwork(chain)) || !d.PolygonRecipient(i.Address) {
 		return errors.New("invoice_mismatch")
 	}
 	if time.Until(time.UnixMilli(i.Expiry)) < time.Minute {
@@ -223,24 +288,69 @@ func (s *Service) prepare(ctx context.Context, p d.FundingPolicy, g gw.Client, r
 			return row, err
 		}
 	}
-	inv, e := g.Invoice(ctx, row.TradeID, false)
+	inv, e := g.InvoiceForChain(ctx, row.TradeID, row.Chain)
 	if e != nil {
 		return row, e
 	}
-	if e = checkoutMatches(inv, p, usd); e != nil {
+	return s.priceInvoice(ctx, p, g, row, inv, usd)
+}
+
+// Recheck the original trade only. Adding an address must never itself send money.
+func (s *Service) recheckRecipient(ctx context.Context, p d.FundingPolicy, g gw.Client, row d.FundingOrder) error {
+	if row.State != "blocked" || row.Issue != "supplier_unlisted" || row.WithdrawalID != "" || row.TradeID == "" || row.SupplierID == "" || row.Slot == nil ||
+		!g.Active || !g.MatchesActiveSupplier(p.SupplierKeyHash) || p.Secrets == "" || !isSupplierRecipient(p, row.Address) {
+		return errors.New("state")
+	}
+	usd, err := number(row.USD, 2)
+	if err != nil {
+		return err
+	}
+	status, err := g.TopupStatus(ctx, row.SupplierID)
+	if err != nil {
+		return err
+	}
+	if status != "PENDING" {
+		return s.block(&row, "invoice_mismatch")
+	}
+	inv, err := g.CurrentInvoice(ctx, row.TradeID)
+	if err != nil {
+		return err
+	}
+	row.Revision = p.Revision
+	row.ReviewRequired = true
+	_, err = s.priceInvoice(ctx, p, g, row, inv, usd)
+	return err
+}
+
+func (s *Service) priceInvoice(ctx context.Context, p d.FundingPolicy, g gw.Client, row d.FundingOrder, inv gw.Invoice, usd decimal.Decimal) (d.FundingOrder, error) {
+	previous := row.State
+	if e := checkoutMatches(inv, usd, row.Chain); e != nil {
 		return row, s.block(&row, e.Error())
 	}
-	network, fee, e := g.WithdrawalTerms(ctx, inv.Actual)
-	if e != nil {
-		return row, s.block(&row, gw.TermsIssue(e))
+	if row.Address != "" && !strings.EqualFold(row.Address, inv.Address) {
+		return row, s.block(&row, "supplier_changed")
+	}
+	if row.Net != "" && row.Net != inv.Actual.String() {
+		return row, s.block(&row, "quote_changed")
 	}
 	row.Address = inv.Address
 	row.Net = inv.Actual.String()
+	row.Expires = time.UnixMilli(inv.Expiry)
+	if row.Chain == "" {
+		row.Chain = "USDT-Polygon"
+	}
+	if !isSupplierRecipient(p, inv.Address) {
+		return row, s.block(&row, "supplier_unlisted")
+	}
+	network, fee, e := g.SupplierTerms(ctx, row.Chain, inv.Actual)
+	if e != nil {
+		return row, s.block(&row, gw.TermsIssue(e))
+	}
 	row.Chain = network.Chain
 	row.Fee = fee.String()
-	row.Expires = time.UnixMilli(inv.Expiry)
+	row.Issue = ""
 	row.State = "ready"
-	return row, s.db.MoveFunding(row, "preparing")
+	return row, s.db.MoveFunding(row, previous)
 }
 func (s *Service) block(row *d.FundingOrder, reason string) error {
 	previous := row.State
@@ -269,14 +379,11 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 	if live.Code != 200 || live.Data.Status != 1 {
 		return s.block(&row, "invoice_mismatch")
 	}
-	inv, e := g.Invoice(ctx, row.TradeID, false)
-	if e != nil {
-		return e
+	net, e := number(row.Net, 6)
+	if e != nil || !isSupplierRecipient(p, row.Address) {
+		return s.block(&row, "invoice_mismatch")
 	}
-	if e = checkoutMatches(inv, p, usd); e != nil {
-		return s.block(&row, e.Error())
-	}
-	n, fee, e := g.WithdrawalTerms(ctx, inv.Actual)
+	n, fee, e := g.SupplierTerms(ctx, row.Chain, net)
 	if e != nil {
 		// A recheck can fail transiently. Keep the original preview and retry semantics.
 		if issue := gw.TermsIssue(e); row.Issue != issue {
@@ -292,7 +399,7 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 		}
 		row.Issue = ""
 	}
-	if row.Net != inv.Actual.String() || row.Fee != fee.String() || row.Chain != n.Chain {
+	if row.Fee != fee.String() || row.Chain != n.Chain {
 		return s.block(&row, "quote_changed")
 	}
 	if row.Automatic {
@@ -303,7 +410,7 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 		lo, _ := number(p.Threshold, 2)
 		hi, _ := number(p.Target, 2)
 		limit, _ := number(p.AutoLimit, 6)
-		if !balance.LessThan(lo) || !hi.Sub(balance).Equal(usd) || inv.Actual.Add(fee).GreaterThan(limit) {
+		if !balance.LessThan(lo) || !hi.Sub(balance).Equal(usd) || net.Add(fee).GreaterThan(limit) {
 			return s.block(&row, "rule_changed")
 		}
 	}
@@ -315,8 +422,26 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 	if e != nil {
 		return e
 	}
-	if shortage := inv.Actual.Add(fee).Sub(bal); shortage.IsPositive() {
+	if shortage := net.Add(fee).Sub(bal); shortage.IsPositive() {
 		return s.block(&row, "short:"+shortage.String())
+	}
+	// Last external read before the durable claim: never switch networks or
+	// substitute another address, even if both are on the operator's list.
+	inv, e := g.CurrentInvoice(ctx, row.TradeID)
+	if e != nil {
+		return e
+	}
+	if e = checkoutMatches(inv, usd, row.Chain); e != nil {
+		return s.block(&row, e.Error())
+	}
+	if !strings.EqualFold(row.Address, inv.Address) {
+		return s.block(&row, "supplier_changed")
+	}
+	if !inv.Actual.Equal(net) {
+		return s.block(&row, "quote_changed")
+	}
+	if time.Until(row.Expires) < time.Minute {
+		return s.block(&row, "expired")
 	}
 	row.State = "submitting"
 	if e = s.db.MoveFunding(row, "ready"); e != nil {
@@ -351,7 +476,7 @@ func (s *Service) reconcile(ctx context.Context, p d.FundingPolicy, g gw.Client,
 		if time.Now().After(row.Expires) {
 			return s.block(&row, "expired")
 		}
-		if row.Automatic {
+		if row.Automatic && !row.ReviewRequired {
 			return s.pay(ctx, p, g, row)
 		}
 	case "submitting", "sent":

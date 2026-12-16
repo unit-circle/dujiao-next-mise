@@ -121,6 +121,8 @@ func AutoMigrate() error {
 		&fundingdomain.FundingPolicy{},
 		&fundingdomain.FundingOrder{},
 		&fundingdomain.BitgetWithdrawal{},
+		&fundingdomain.EVMBinding{},
+		&fundingdomain.BinanceOrder{},
 		&mappingdomain.Mapping{},
 		&mappingdomain.SKUMapping{},
 		&procurementdomain.Order{},

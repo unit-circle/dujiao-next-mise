@@ -9,6 +9,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSupplierAddressList(t *testing.T) {
+	f := newFundingHTTPFixture(t)
+	policy := f.configure(t, false)
+	const second = "0x2222222222222222222222222222222222222222"
+	save := func(m map[string]any, valid bool) {
+		m["revision"] = policy.Revision
+		res := f.request(t, "PUT", "", m)
+		require.Equal(t, valid, res.Code == 0)
+		var err error
+		policy, err = f.store.FundingPolicy(f.id)
+		require.NoError(t, err)
+	}
+	save(map[string]any{"extra_addresses": []string{second}}, true)
+	save(map[string]any{"bitget_address": second}, true)
+	for _, bad := range [][]string{{supplierAddress}, {second, second}, {d.PolygonUSDT}, {"invalid"}, {"0x0000000000000000000000000000000000000000"}, make([]string, 10)} {
+		save(map[string]any{"extra_addresses": bad}, false)
+	}
+	require.Equal(t, []string{second}, policy.ExtraAddresses)
+	save(map[string]any{"extra_addresses": []string{}}, true)
+	require.Empty(t, policy.ExtraAddresses)
+	require.Equal(t, supplierAddress, policy.Address)
+	require.Equal(t, second, policy.BitgetAddress)
+}
+
 func TestFundingSettingsKeepLegacyAndWalletRecipientsOnReopen(t *testing.T) {
 	f := newFundingHTTPFixture(t)
 	legacy := f.configure(t, false)

@@ -30,7 +30,7 @@ func (r *Store) BitgetByID(conn uint, id string) (d.BitgetWithdrawal, error) {
 
 func (r *Store) BitgetHistory(conn uint) ([]d.BitgetWithdrawal, error) {
 	var rows []d.BitgetWithdrawal
-	err := r.db.Where("connection_id = ?", conn).Order("created_at DESC").Limit(50).Find(&rows).Error
+	err := r.db.Where("connection_id = ? AND COALESCE(binding_id, '') = ''", conn).Order("created_at DESC").Limit(50).Find(&rows).Error
 	return rows, err
 }
 

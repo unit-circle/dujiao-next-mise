@@ -1,0 +1,171 @@
+package integrationtest
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
+	"github.com/dujiao-next/internal/platform/database/gormdb"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBinanceIndependentManualWithdrawal(t *testing.T) {
+	f := newFundingHTTPFixture(t)
+	const addr = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const ct = "0xcccccccccccccccccccccccccccccccccccccccc"
+	fee, travel := "0.1", "NIL"
+	white, permit, timeout := false, true, false
+	var posted string
+	rejected := false
+	sends := 0
+	http.DefaultTransport = fundingMockTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "api.binance.com", r.URL.Host)
+		require.Equal(t, "mock-binance", r.Header.Get("X-MBX-APIKEY"))
+		require.Empty(t, r.Header.Get("OK-ACCESS-KEY"))
+		require.NoError(t, r.ParseForm())
+		signature := r.Form.Get("signature")
+		r.Form.Del("signature")
+		mac := hmac.New(sha256.New, []byte("mock-spot-secret"))
+		mac.Write([]byte(r.Form.Encode()))
+		require.Equal(t, hex.EncodeToString(mac.Sum(nil)), signature)
+		if r.Method != "GET" {
+			require.Equal(t, "/sapi/v1/capital/withdraw/apply", r.URL.Path)
+		}
+		switch r.URL.Path {
+		case "/sapi/v1/account/apiRestrictions":
+			return replyJSON(map[string]bool{"ipRestrict": true, "enableReading": true, "enableWithdrawals": permit})
+		case "/sapi/v1/localentity/questionnaire-requirements":
+			return replyJSON(map[string]string{"questionnaireCountryCode": travel})
+		case "/sapi/v1/capital/withdraw/address/list":
+			return replyJSON([]any{map[string]any{"coin": "USDT", "network": "MATIC", "address": addr, "whiteStatus": white}})
+		case "/sapi/v1/capital/config/getall":
+			return replyJSON([]any{map[string]any{"coin": "USDT", "free": "100", "withdrawAllEnable": true, "networkList": []any{map[string]any{
+				"coin": "USDT", "network": "MATIC", "withdrawEnable": true, "withdrawTag": false, "withdrawFee": fee, "withdrawMin": "1", "withdrawMax": "200", "withdrawIntegerMultiple": "0.01", "contractAddress": ct}}}})
+		case "/sapi/v1/capital/withdraw/apply":
+			sends++
+			require.Equal(t, "POST", r.Method)
+			require.Empty(t, r.URL.RawQuery)
+			require.Equal(t, "0", r.Form.Get("walletType"))
+			require.Equal(t, "10", r.Form.Get("amount"))
+			require.Equal(t, addr, r.Form.Get("address"))
+			require.Equal(t, "MATIC", r.Form.Get("network"))
+			posted = r.Form.Get("withdrawOrderId")
+			if rejected {
+				res, e := replyJSON(map[string]any{"code": -4026, "msg": "untrusted text"})
+				res.StatusCode = 400
+				return res, e
+			}
+			if timeout {
+				return nil, errors.New("mock timeout")
+			}
+			return replyJSON(map[string]string{"id": "remote"})
+		case "/sapi/v1/capital/withdraw/history":
+			require.Equal(t, posted, r.Form.Get("withdrawOrderId"))
+			if timeout {
+				return replyJSON([]any{})
+			}
+			return replyJSON([]any{map[string]any{"id": "remote", "withdrawOrderId": posted, "address": addr, "network": "MATIC", "coin": "USDT", "amount": "9.90", "transactionFee": "0.10", "txId": "mocktx", "status": 6}})
+		}
+		t.Fatalf("unexpected route %s", r.URL.Path)
+		return nil, nil
+	})
+	call := func(method, path string, in any) json.RawMessage {
+		res := f.request(t, method, path, in)
+		require.Zero(t, res.Code, "%s %s", path, res.Message)
+		require.NotContains(t, string(res.Data), "mock-spot-secret")
+		return res.Data
+	}
+	fail := func(path string, in any) { t.Helper(); require.NotZero(t, f.request(t, "POST", path, in).Code) }
+	keys := map[string]any{"key": "mock-binance", "secret": "mock-spot-secret", "revision": 0}
+	call("PUT", "/binance/credentials", keys)
+	p, e := f.store.FundingPolicy(f.id)
+	require.NoError(t, e)
+	require.NotEmpty(t, p.BinanceSecrets)
+	require.NotContains(t, p.BinanceSecrets, "mock-")
+	require.NotContains(t, string(call("GET", "", nil)), p.BinanceSecrets)
+	call("GET", "/books/binance/networks?asset=USDT", nil)
+	book := map[string]any{"address": addr, "label": "日常钱包", "chain": "MATIC", "asset": "USDT", "contract": ct, "acknowledged": true}
+	fail("/books/binance", book)
+	white = true
+	var entry d.EVMBinding
+	require.NoError(t, json.Unmarshal(call("POST", "/books/binance", book), &entry))
+	require.Equal(t, "日常钱包", entry.Label)
+	require.JSONEq(t, "[]", string(call("GET", "/books/bitget", nil)))
+	require.NotZero(t, f.request(t, "DELETE", "/books/bitget/"+entry.ID, nil).Code)
+	preview := map[string]string{"binding": entry.ID, "amount": "10"}
+	for _, bad := range []string{"0", "100", "10.001"} {
+		fail("/binance/preview", map[string]string{"binding": entry.ID, "amount": bad})
+	}
+	var row d.BinanceOrder
+	start := func() map[string]any {
+		require.NoError(t, json.Unmarshal(call("POST", "/binance/preview", preview), &row))
+		return map[string]any{"id": row.ID, "suffix": "aaaaaa", "acknowledged": true, "address": supplierAddress, "amount": "80"}
+	}
+	confirm := start()
+	require.NoError(t, gormdb.DB.Model(&d.BinanceOrder{}).Where("id = ?", row.ID).Update("expires", time.Now().UTC().Add(-time.Minute)).Error)
+	fail("/binance/confirm", confirm)
+	confirm = start()
+	fail("/binance/preview", preview)
+	fail("/binance/confirm", map[string]any{"id": row.ID, "suffix": "wrong", "acknowledged": true})
+	require.NoError(t, gormdb.DB.Model(&d.BinanceOrder{}).Where("id = ?", row.ID).Update("admin_id", 8).Error)
+	fail("/binance/confirm", confirm)
+	require.NoError(t, gormdb.DB.Model(&d.BinanceOrder{}).Where("id = ?", row.ID).Update("admin_id", 7).Error)
+	permit = false
+	fail("/binance/confirm", confirm)
+	permit = true
+	travel = "AE"
+	fail("/binance/confirm", confirm)
+	travel = "NIL"
+	white = false
+	fail("/binance/confirm", confirm)
+	white = true
+	fee = "0.2"
+	fail("/binance/confirm", confirm)
+	fee = "0.1"
+	call("POST", "/binance/cancel", confirm)
+	fail("/binance/confirm", confirm)
+	require.Zero(t, sends)
+	for _, lost := range []bool{false, true} {
+		timeout = lost
+		confirm = start()
+		if lost {
+			fail("/binance/confirm", confirm)
+			fail("/binance/lookup", confirm)
+		} else {
+			call("POST", "/binance/confirm", confirm)
+		}
+		require.Equal(t, row.ID, posted)
+		due, err := f.store.DueBinanceChecks(time.Now().UTC().Add(time.Minute))
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+		fail("/binance/confirm", confirm)
+		fail("/binance/cancel", confirm)
+		fail("/binance/preview", preview)
+		keys["revision"] = p.Revision
+		require.NotZero(t, f.request(t, "PUT", "/binance/credentials", keys).Code)
+		timeout = false
+		checked := string(call("POST", "/binance/lookup", confirm))
+		require.Contains(t, checked, "completed")
+		require.Contains(t, checked, `"receipt_state":"exchange_only"`)
+		require.Contains(t, checked, `"actual_fee":"0.1"`)
+		require.Contains(t, checked, `"net":"9.9"`)
+		due, err = f.store.DueBinanceChecks(time.Now().UTC().Add(time.Hour))
+		require.NoError(t, err)
+		require.Empty(t, due)
+	}
+	rejected = true
+	confirm = start()
+	res := f.request(t, "POST", "/binance/confirm", confirm)
+	require.NotZero(t, res.Code)
+	require.Contains(t, res.Message, "-4026")
+	require.NotContains(t, res.Message, "untrusted")
+	fail("/binance/confirm", confirm)
+	call("POST", "/binance/cancel", start())
+	require.Equal(t, 3, sends)
+}

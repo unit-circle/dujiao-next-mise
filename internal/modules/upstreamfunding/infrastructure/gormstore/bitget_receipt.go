@@ -16,10 +16,11 @@ func (r *Store) DueBitgetChecks(now time.Time, limit int) ([]d.BitgetWithdrawal,
 	var rows []d.BitgetWithdrawal
 	policies := r.db.Model(&d.FundingPolicy{}).Select("connection_id").Where("COALESCE(secrets,'') <> ''")
 	configured := r.db.Model(&d.FundingPolicy{}).Select("connection_id").Where("COALESCE(bitget_secrets,'') <> ''")
+	exchange := r.db.Model(&d.FundingPolicy{}).Select("connection_id").Where("COALESCE(exchange_secrets,'') <> ''")
 	err := r.db.Where("connection_id IN (?) AND state IN ?", policies, trackable).
-		Where("(state <> 'completed' OR connection_id IN (?))", configured).
-		Where("COALESCE(receipt_state,'') NOT IN ?", []string{"received", "mismatch", "failed"}).
-		Where("(next_receipt_check IS NULL OR next_receipt_check <= ? OR (receipt_state = 'unconfigured' AND connection_id IN (?)))", now, configured).
+		Where("(state <> 'completed' OR (COALESCE(to_exchange,false)=false AND connection_id IN (?)) OR (to_exchange=true AND connection_id IN (?)))", configured, exchange).
+		Where("(COALESCE(receipt_state,'') NOT IN ? OR (receipt_state='exchange_only' AND asset='USDT' AND chain IN ? AND LOWER(contract)=LOWER(?) AND connection_id IN (?)))", []string{"received", "mismatch", "failed", "exchange_only"}, []string{"USDT-Polygon", "USDT-Polygon (USDT0)"}, d.PolygonUSDT, configured).
+		Where("(next_receipt_check IS NULL OR next_receipt_check <= ? OR (receipt_state = 'unconfigured' AND (connection_id IN (?) OR connection_id IN (?))))", now, configured, exchange).
 		Where("(receipt_lease_until IS NULL OR receipt_lease_until <= ?)", now).
 		Order("COALESCE(next_receipt_check, created_at), created_at, id").Limit(limit).Find(&rows).Error
 	return rows, err

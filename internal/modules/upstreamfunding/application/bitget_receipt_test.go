@@ -195,3 +195,22 @@ func TestWalletReceiptQueueAdvancesPastFirstPage(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressBookPolygonBackfill(t *testing.T) {
+	f, p, _ := bitgetFixture(t)
+	row := d.BitgetWithdrawal{ID: "polygon-book", BindingID: "book", ClientID: "old", ConnectionID: p.ConnectionID, State: "completed", Net: "8.5", Chain: "USDT-Polygon", Asset: "USDT", Contract: d.PolygonUSDT, Address: walletAddr, WithdrawalID: "w1", OKXState: "2", TxID: receiptHash, ReceiptState: "exchange_only"}
+	if err := f.db.ReserveBitget(&row); err != nil {
+		t.Fatal(err)
+	}
+	reader := chainRead(func(_ context.Context, hash, addr string) (*d.WalletTransaction, error) {
+		if hash != receiptHash || addr != walletAddr {
+			t.Fatal("wrong reference")
+		}
+		tx := transferFixture()
+		return &tx, nil
+	})
+	got, err := f.service.CheckReceipt(t.Context(), p.ConnectionID, nil, reader, row.ID)
+	if err != nil || got.ReceiptState != "received" || got.ReceivedAmount != "8.5" || got.ReceiptCheckedAt == nil || got.ReceivedAt == nil {
+		t.Fatal(got, err)
+	}
+}

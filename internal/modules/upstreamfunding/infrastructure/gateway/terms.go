@@ -14,6 +14,7 @@ const currencyPath = "/api/v5/asset/currencies?ccy=USDT"
 type network struct {
 	Ccy, Chain, CtAddr, Fee, FeeCcy, MinWd, MaxWd, WdTickSz, BurningFeeRate string
 	CanWd                                                                   *bool
+	NeedTag                                                                 bool
 }
 
 // Only validated numbers and known labels are returned to the administrator.
@@ -61,6 +62,9 @@ func termNumber(raw string) (decimal.Decimal, bool) {
 }
 
 func (r network) validate(net *decimal.Decimal) (TermsReport, decimal.Decimal, error) {
+	return r.validateAsset(net, "USDT", "USDT-Polygon", PolygonUSDT)
+}
+func (r network) validateAsset(net *decimal.Decimal, asset, chain, contract string) (TermsReport, decimal.Decimal, error) {
 	var report TermsReport
 	fail := func(reason string) (TermsReport, decimal.Decimal, error) {
 		return report, decimal.Zero, termsFailure(reason)
@@ -71,10 +75,10 @@ func (r network) validate(net *decimal.Decimal) (TermsReport, decimal.Decimal, e
 	if !*r.CanWd {
 		return fail("disabled")
 	}
-	if !strings.EqualFold(r.CtAddr, PolygonUSDT) {
+	if !strings.EqualFold(r.CtAddr, contract) || r.NeedTag {
 		return fail("contract")
 	}
-	if r.FeeCcy != "" && r.FeeCcy != "USDT" {
+	if r.FeeCcy != "" && r.FeeCcy != asset {
 		return fail("fee_currency")
 	}
 	if r.BurningFeeRate != "" {
@@ -95,7 +99,7 @@ func (r network) validate(net *decimal.Decimal) (TermsReport, decimal.Decimal, e
 	if err != nil || precision < 0 || precision > 18 {
 		return fail("data")
 	}
-	report = TermsReport{Chain: "USDT-Polygon", Fee: fee.String(), Minimum: min.String(), Maximum: max.String(), Precision: strconv.Itoa(precision)}
+	report = TermsReport{Chain: chain, Fee: fee.String(), Minimum: min.String(), Maximum: max.String(), Precision: strconv.Itoa(precision)}
 	if net != nil {
 		switch {
 		case !net.IsPositive():
