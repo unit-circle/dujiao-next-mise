@@ -89,6 +89,22 @@ sudo bash ./dujiao-next-manager.sh install --release-tag "$release_tag"
 
 `-DryRun` 只显示参数；`-IdentityFile` 指定自己的私钥文件路径，脚本不读取或保存私钥内容。隧道仅绑定本机回环地址，其他设备不能通过本机局域网地址访问它。
 
+### 隧道正常但后台白屏时
+
+如果后台 HTML 引用的 `/assets/*.js` 返回了前台 HTML，而后台路径下的同名脚本正常，可在 Windows 上增加本地入口。它通过现有的 `127.0.0.1:18080` 隧道加载同一份后台，补全页面基址并转发静态资源。无需开放公网后台。
+
+在仓库根目录运行以下命令，将示例路径替换为实际后台路径。注册脚本会立即启动程序，并在当前用户登录 Windows 时自动运行。
+
+```powershell
+$exe = Join-Path $HOME 'mise-admin-local.exe'
+go build -trimpath -ldflags '-H=windowsgui' -o $exe ./cmd/admin-local
+.\scripts\register-local-admin.ps1 -Executable $exe -AdminPath '/your-admin-path'
+```
+
+在浏览器打开 `http://127.0.0.1:18081/`，首次使用新端口需重新登录。原隧道仍需运行，若它也已配置为登录自启，今后只需打开浏览器。可在任务计划程序中停止并禁用 `Mise-LocalAdmin-18081`，原隧道不受影响。
+
+隧道带宽低时，注册时可附加 `-StaticDir 'D:\path\to\admin\dist'`，指向可信的同版后台构建目录。只有带内容哈希的 JS 和 CSS 文件会从本地读取，缺失文件、入口 HTML 和 API 仍通过原隧道获取。
+
 ## 安装后的配置顺序
 
 1. 在后台填写店名、币种、联系方式、页脚和公告，替换示例内容。
