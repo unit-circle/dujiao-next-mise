@@ -4,6 +4,7 @@ import (
 	"github.com/dujiao-next/internal/modules/smsreceive/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/gin-gonic/gin"
+	"strconv"
 )
 
 func (h *Handler) NumberCountries(c *gin.Context) {
@@ -21,9 +22,20 @@ func (h *Handler) QuoteNumber(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	var in struct {
-		CountryID int `json:"country_id"`
+		CountryID int    `json:"country_id"`
+		ServiceID *int   `json:"service_id"`
+		Mode      string `json:"pricing_mode"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
+		fail(c, contract.ErrInvalid)
+		return
+	}
+	if in.ServiceID != nil {
+		v, e := h.service.QuoteService(c.Request.Context(), user, *in.ServiceID, in.Mode, in.CountryID)
+		reply(c, v, e)
+		return
+	}
+	if in.Mode != "" {
 		fail(c, contract.ErrInvalid)
 		return
 	}
@@ -90,5 +102,72 @@ func (h *Handler) numberControl(c *gin.Context, cancel bool) {
 	}
 	c.Header("Cache-Control", "no-store")
 	v, e := h.service.RefreshNumber(c.Request.Context(), user, c.Param("id"), cancel)
+	reply(c, v, e)
+}
+
+func (h *Handler) NumberServices(c *gin.Context) {
+	if _, ok := ginutil.GetUserID(c); !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	v, e := h.service.NumberServices(c.Request.Context())
+	reply(c, v, e)
+}
+func (h *Handler) NumberCatalog(c *gin.Context) {
+	if _, ok := ginutil.GetUserID(c); !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	id, e := strconv.Atoi(c.Query("service_id"))
+	if e != nil {
+		fail(c, contract.ErrInvalid)
+		return
+	}
+	v, e := h.service.NumberCatalog(c.Request.Context(), id, c.Query("pricing_mode"))
+	reply(c, v, e)
+}
+
+func (h *Handler) CountryRate(c *gin.Context) {
+	if _, ok := ginutil.GetUserID(c); !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	id, e := strconv.Atoi(c.Query("service_id"))
+	country, ce := strconv.Atoi(c.Query("country_id"))
+	if e != nil || ce != nil {
+		fail(c, contract.ErrInvalid)
+		return
+	}
+	rate, e := h.service.CountryRate(c.Request.Context(), id, country)
+	reply(c, gin.H{"success_rate": rate}, e)
+}
+
+func (h *Handler) QuoteResend(c *gin.Context) {
+	user, ok := ginutil.GetUserID(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	v, e := h.service.QuoteResend(c.Request.Context(), user, c.Param("id"))
+	if e == contract.ErrConflict {
+		reply(c, gin.H{"available": false}, nil)
+		return
+	}
+	reply(c, v, e)
+}
+func (h *Handler) ConfirmResend(c *gin.Context) {
+	user, ok := ginutil.GetUserID(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	var in struct {
+		QuoteID string `json:"quote_id"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.QuoteID == "" {
+		fail(c, contract.ErrInvalid)
+		return
+	}
+	v, e := h.service.ConfirmResend(c.Request.Context(), user, c.Param("id"), in.QuoteID)
 	reply(c, v, e)
 }

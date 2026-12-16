@@ -26,13 +26,25 @@ func digits(s string) bool {
 	return true
 }
 func (c *Client) Purchase(ctx context.Context, in contract.NumberPurchase) (*contract.NumberResult, error) {
-	if c.key == "" || strings.ContainsAny(c.key, "\r\n") || in.CountryID <= 0 || in.PoolID <= 0 || len(in.Key) != 36 {
+	if c.key == "" || strings.ContainsAny(c.key, "\r\n") || in.CountryID <= 0 || (in.ServiceID == 0 && in.PoolID <= 0) || len(in.Key) != 36 {
 		return nil, failure("invalid_request", 0)
 	}
 	if _, ok := amount(in.MaxPriceUSD, false); !ok {
 		return nil, failure("invalid_request", 0)
 	}
 	data := url.Values{"service": {strconv.Itoa(OpenAIServiceID)}, "country": {strconv.Itoa(in.CountryID)}, "pool": {strconv.Itoa(in.PoolID)}, "max_price": {in.MaxPriceUSD}, "quantity": {"1"}, "response": {"v2"}, "activation_type": {"SMS"}, "pricing_option": {"0"}, "create_token": {"0"}}
+	// Legacy quotes retain their exact pool. Dynamic quotes let SMSPool select
+	// the route under the server-side price ceiling for the chosen strategy.
+	if in.ServiceID != 0 || in.PricingMode != "" {
+		if in.ServiceID <= 0 || (in.PricingMode != contract.HighestSuccess && in.PricingMode != contract.LowestPrice) {
+			return nil, failure("invalid_request", 0)
+		}
+		data.Set("service", strconv.Itoa(in.ServiceID))
+		data.Del("pool")
+		if in.PricingMode == contract.HighestSuccess {
+			data.Set("pricing_option", "1")
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/purchase/sms", strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, failure("invalid_request", 0)
@@ -96,16 +108,21 @@ func (c *Client) Purchase(ctx context.Context, in contract.NumberPurchase) (*con
 
 func (c *Client) Check(ctx context.Context, id string) (*contract.NumberStatus, error) {
 	var v struct {
-		Status  int    `json:"status"`
-		SMS     string `json:"sms"`
-		FullSMS string `json:"full_sms"`
+		Status     int    `json:"status"`
+		Expiration int64  `json:"expiration"`
+		SMS        string `json:"sms"`
+		FullSMS    string `json:"full_sms"`
 	}
 	if err := c.read(ctx, "/sms/check", url.Values{"orderid": {id}}, true, &v); err != nil {
 		return nil, err
 	}
 	switch v.Status {
 	case 1:
-		return &contract.NumberStatus{Status: "waiting"}, nil
+		vStatus := &contract.NumberStatus{Status: "waiting"}
+		if v.Expiration > 0 {
+			vStatus.ExpiresAt = time.Unix(v.Expiration, 0)
+		}
+		return vStatus, nil
 	case 6:
 		return &contract.NumberStatus{Status: "refunded"}, nil
 	case 3:

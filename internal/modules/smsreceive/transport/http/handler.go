@@ -25,6 +25,9 @@ func NewHandler(service *application.Service) *Handler {
 // mutation rate limits. No unauthenticated redemption or upstream proxy exists.
 func (h *Handler) RegisterUser(group *gin.RouterGroup) {
 	g := group.Group("/sms-receive")
+	g.GET("/services", h.NumberServices)
+	g.GET("/catalog", h.NumberCatalog)
+	g.GET("/country-rate", h.CountryRate)
 	g.GET("/countries", h.NumberCountries)
 	g.POST("/quotes", h.QuoteNumber)
 	g.POST("/numbers", h.BuyNumber)
@@ -32,6 +35,8 @@ func (h *Handler) RegisterUser(group *gin.RouterGroup) {
 	g.GET("/numbers/:id", h.NumberOrder)
 	g.POST("/numbers/:id/refresh", h.RefreshNumber)
 	g.POST("/numbers/:id/cancel", h.CancelNumber)
+	g.POST("/numbers/:id/resend-quote", h.QuoteResend)
+	g.POST("/numbers/:id/resend", h.ConfirmResend)
 	g.GET("/me", h.Me)
 	g.POST("/redeem", h.Redeem)
 	g.POST("/leases", h.Start)

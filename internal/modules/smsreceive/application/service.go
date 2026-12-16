@@ -37,6 +37,11 @@ type Service struct {
 	pricingProviderFactory func(string) contract.PricingProvider
 	numberProviderFactory  func(string) contract.NumberProvider
 	wallet                 wallet.ServiceBalance
+	rateInFlight           int
+	catalogMu              sync.Mutex
+	catalogServices        []contract.SMSService
+	catalogAt              time.Time
+	catalogs               map[int]*servicePrices
 	pricesMu               sync.Mutex
 	pricesAt               time.Time
 	prices                 []contract.NumberPrice

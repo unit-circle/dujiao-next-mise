@@ -10,35 +10,59 @@ import (
 	"time"
 )
 
-func TestAutomaticQuoteBoundsAndManualCountry(t *testing.T) {
+func (p *supplier) Recommendation(context.Context) (*contract.Recommendation, error) {
+	if p.suggestion == nil {
+		return nil, contract.ErrNotFound
+	}
+	return p.suggestion, nil
+}
+
+func TestAutomaticQuoteFollowsUpstreamAndManualCountry(t *testing.T) {
 	f := setup(t, "10")
-	f.p.prices = []contract.NumberPrice{{CountryID: 12, PoolID: 7, CostUSD: "0.05"}, {CountryID: 39, PoolID: 4, CostUSD: "0.4"}, {CountryID: 52, PoolID: 5, CostUSD: "0.15"}, {CountryID: 53, PoolID: 6, CostUSD: "0.5"}}
-	q, e := f.s.QuoteNumber(context.Background(), 7, 0)
-	if e != nil || q.CountryID != 52 || q.PoolID != 5 || q.PriceCNY != "1.02" {
+	ctx := context.Background()
+	f.p.prices = []contract.NumberPrice{
+		{CountryID: 12, PoolID: 7, CostUSD: "0.05"},
+		{CountryID: 52, PoolID: 5, CostUSD: "0.15"},
+		{CountryID: 53, PoolID: 6, CostUSD: "0.50"},
+		{CountryID: 53, PoolID: 4, CostUSD: "0.20"},
+	}
+	countries, e := f.s.NumberCountries(ctx)
+	if e != nil || len(countries) != 3 || countries[2].PriceCNY != "1.36" {
+		t.Fatal(countries, e)
+	}
+	if _, e = f.s.QuoteNumber(ctx, 7, 0); !errors.Is(e, contract.ErrNotFound) {
+		t.Fatal("no recommendation must not fall back", e)
+	}
+	measured := false
+	f.p.suggestion = &contract.Recommendation{CountryID: 53, CostUSD: "0.5", Stock: 789, SuccessRate: 76.5, Measured: &measured}
+	q, e := f.s.QuoteNumber(ctx, 7, 0)
+	if e != nil || q.CountryID != 53 || q.PoolID != 6 || q.PriceCNY != "3.40" || q.SuccessRate == nil || *q.SuccessRate != 76.5 || q.Stock == nil || *q.Stock != 789 || q.RateMeasured == nil || *q.RateMeasured {
 		t.Fatal(q, e)
 	}
-	manual, e := f.s.QuoteNumber(context.Background(), 7, 12)
-	if e != nil || manual.PriceCNY != "0.34" {
+	raw, _ := json.Marshal(q)
+	if strings.Contains(string(raw), "cost_usd") || strings.Contains(string(raw), "pool_id") {
+		t.Fatal("private fields leaked")
+	}
+	f.p.suggestion.CostUSD = "0.45"
+	if _, e = f.s.QuoteNumber(ctx, 7, 0); !errors.Is(e, contract.ErrNotFound) {
+		t.Fatal("changed price accepted", e)
+	}
+	f.p.suggestion = &contract.Recommendation{CountryID: 12, CostUSD: "0.05", Stock: 1}
+	q, e = f.s.QuoteNumber(ctx, 7, 0)
+	if e != nil || q.PriceCNY != "0.34" {
+		t.Fatal(q, e)
+	}
+	manual, e := f.s.QuoteNumber(ctx, 7, 53)
+	if e != nil || manual.Stock != nil || manual.PriceCNY != "1.36" {
 		t.Fatal(manual, e)
 	}
-	if f.p.calls.Load() != 0 {
-		t.Fatal("quoting purchased a number")
-	}
-	f.balance(t, "10")
-	f.p.prices = []contract.NumberPrice{{CountryID: 12, PoolID: 7, CostUSD: "0.05"}, {CountryID: 53, PoolID: 6, CostUSD: "0.442"}}
-	f.now = f.now.Add(31 * time.Second)
-	if _, e = f.s.QuoteNumber(context.Background(), 7, 0); !errors.Is(e, contract.ErrNotFound) {
-		t.Fatal("above cap accepted", e)
-	}
-	f.p.prices = []contract.NumberPrice{{CountryID: 39, PoolID: 4, CostUSD: "0.441"}}
-	f.now = f.now.Add(31 * time.Second)
-	q, e = f.s.QuoteNumber(context.Background(), 7, 0)
-	if e != nil || q.PriceCNY != "3.00" {
-		t.Fatal("cap boundary", q, e)
-	}
-	if _, e = f.s.QuoteNumber(context.Background(), 7, -1); !errors.Is(e, contract.ErrInvalid) {
+	if _, e = f.s.QuoteNumber(ctx, 7, -1); !errors.Is(e, contract.ErrInvalid) {
 		t.Fatal(e)
 	}
+	if f.p.calls.Load() != 0 {
+		t.Fatal("unexpected purchase")
+	}
+	f.balance(t, "10")
 }
 
 func TestMonitorMatchesProviderAndChecksWithoutMovingMoney(t *testing.T) {

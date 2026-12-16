@@ -142,3 +142,33 @@ func TestLiveReadOnly(t *testing.T) {
 	}
 	t.Logf("balance_usd=%s countries=%d prices=%d; no purchase endpoint called", balance, len(countries), len(prices))
 }
+
+func TestRecommendationIsReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		body         string
+		valid, empty bool
+	}{
+		{`{"success":1,"country_id":34,"price":"0.40","low_price":"0.10","success_rate":50,"stock":42,"rate_measured":true}`, true, false},
+		{`{"success":1,"country_id":34,"price":0.40,"success_rate":50,"stock":42}`, true, false},
+		{`{"success":0,"message":"empty"}`, false, true},
+		{`{"success":1,"country_id":34,"price":"0.5","stock":10,"success_rate":104}`, false, false},
+		{`{}`, false, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/request/auto_country" || r.Method != "POST" || r.Header.Get("Authorization") != "" || r.FormValue("service") == "" || len(r.Form) != 1 {
+				t.Error("unexpected request")
+			}
+			fmt.Fprint(w, tc.body)
+		}))
+		c := New("")
+		c.baseURL = srv.URL
+		result, err := c.Recommendation(context.Background())
+		srv.Close()
+		if (err == nil) != tc.valid || errors.Is(err, contract.ErrNotFound) != tc.empty {
+			t.Fatal(err)
+		}
+		if tc.valid && (result.CostUSD != "0.4" || result.Stock != 42 || result.SuccessRate != 50 || result.CountryID != 34) {
+			t.Fatal(result)
+		}
+	}
+}

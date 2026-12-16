@@ -67,7 +67,9 @@ func (c *Client) read(ctx context.Context, path string, data url.Values, authent
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return failure("invalid_key", resp.StatusCode)
 	}
-	if resp.StatusCode != http.StatusOK {
+	// Only structured rejections on the two resend endpoints are definitive.
+	rejected := (path == "/sms/check_resend" || path == "/sms/resend") && (resp.StatusCode == 400 || resp.StatusCode == 404)
+	if resp.StatusCode != http.StatusOK && !rejected {
 		return failure("upstream_error", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
@@ -75,6 +77,15 @@ func (c *Client) read(ctx context.Context, path string, data url.Values, authent
 		return failure("invalid_response", resp.StatusCode)
 	}
 	// Never propagate upstream bodies: they can contain credentials or messages.
+	if rejected {
+		var result struct {
+			Success *int `json:"success"`
+		}
+		if json.Unmarshal(body, &result) == nil && result.Success != nil && *result.Success == 0 {
+			return contract.ErrConflict
+		}
+		return failure("invalid_response", resp.StatusCode)
+	}
 	if json.Unmarshal(body, out) != nil {
 		return failure("invalid_response", resp.StatusCode)
 	}
@@ -135,6 +146,9 @@ func (c *Client) Countries(ctx context.Context) ([]contract.NumberCountry, error
 }
 
 func (c *Client) Prices(ctx context.Context) ([]contract.NumberPrice, error) {
+	return c.pricesFor(ctx, OpenAIServiceID)
+}
+func (c *Client) pricesFor(ctx context.Context, id int) ([]contract.NumberPrice, error) {
 	var rows []struct {
 		Service int    `json:"service"`
 		Country int    `json:"country"`
@@ -143,7 +157,7 @@ func (c *Client) Prices(ctx context.Context) ([]contract.NumberPrice, error) {
 		Pool    int    `json:"pool"`
 		Price   string `json:"price"`
 	}
-	if err := c.read(ctx, "/request/pricing", url.Values{"service": {strconv.Itoa(OpenAIServiceID)}}, false, &rows); err != nil {
+	if err := c.read(ctx, "/request/pricing", url.Values{"service": {strconv.Itoa(id)}}, false, &rows); err != nil {
 		return nil, err
 	}
 	if rows == nil {
@@ -152,10 +166,47 @@ func (c *Client) Prices(ctx context.Context) ([]contract.NumberPrice, error) {
 	result := make([]contract.NumberPrice, 0, len(rows))
 	for _, row := range rows {
 		cost, ok := amount(row.Price, false)
-		if !ok || row.Service != OpenAIServiceID || row.Country <= 0 || row.Pool <= 0 || row.Name == "" || len(row.Name) > 120 || len(row.Code) > 8 {
+		if !ok || row.Service != id || row.Country <= 0 || row.Pool <= 0 || row.Name == "" || len(row.Name) > 120 || len(row.Code) > 8 {
 			return nil, failure("invalid_response", 200)
 		}
 		result = append(result, contract.NumberPrice{CountryID: row.Country, CountryName: row.Name, CountryCode: row.Code, PoolID: row.Pool, CostUSD: cost})
 	}
 	return result, nil
+}
+
+// Recommendation reads the quick-order suggestion without sending an API key.
+// The default scoring mode matches the upstream "Pick for me" card.
+func (c *Client) Recommendation(ctx context.Context) (*contract.Recommendation, error) {
+	return c.Suggest(ctx, OpenAIServiceID, "")
+}
+func (c *Client) Suggest(ctx context.Context, id int, mode string) (*contract.Recommendation, error) {
+	data := url.Values{"service": {strconv.Itoa(id)}}
+	// The quick order selector uses the inverse of the purchase API.
+	if mode == contract.LowestPrice {
+		data.Set("pricing_option", "1")
+	} else if mode == contract.HighestSuccess {
+		data.Set("pricing_option", "0")
+	}
+	var row struct {
+		Success     *int        `json:"success"`
+		CountryID   int         `json:"country_id"`
+		Price       json.Number `json:"price"`
+		Stock       *int        `json:"stock"`
+		SuccessRate *float64    `json:"success_rate"`
+		Measured    *bool       `json:"rate_measured"`
+	}
+	if err := c.read(ctx, "/request/auto_country", data, false, &row); err != nil {
+		return nil, err
+	}
+	if row.Success != nil && *row.Success == 0 {
+		return nil, contract.ErrNotFound
+	}
+	cost, ok := amount(row.Price.String(), false)
+	if row.Success == nil || *row.Success != 1 || !ok || row.CountryID <= 0 || row.Stock == nil || *row.Stock < 0 || row.SuccessRate == nil || *row.SuccessRate < 0 || *row.SuccessRate > 100 {
+		return nil, failure("invalid_response", http.StatusOK)
+	}
+	if *row.Stock == 0 {
+		return nil, contract.ErrNotFound
+	}
+	return &contract.Recommendation{CountryID: row.CountryID, CostUSD: cost, Stock: *row.Stock, SuccessRate: *row.SuccessRate, Measured: row.Measured}, nil
 }

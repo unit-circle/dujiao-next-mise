@@ -38,6 +38,8 @@ type NumberPayment struct {
 }
 
 type NumberPurchase struct {
+	ServiceID         int
+	PricingMode       string
 	CountryID, PoolID int
 	MaxPriceUSD, Key  string
 }
@@ -45,7 +47,18 @@ type NumberResult struct {
 	ID, Phone, CostUSD string
 	ExpiresAt          time.Time
 }
-type NumberStatus struct{ Status, SMSCode, FullSMS string }
+type NumberStatus struct {
+	Status, SMSCode, FullSMS string
+	ExpiresAt                time.Time
+}
+
+type ResendResult struct {
+	ID, ChargeUSD string
+}
+type ResendProvider interface {
+	CheckResend(context.Context, string) (string, error)
+	Resend(context.Context, string) (*ResendResult, error)
+}
 type NumberProvider interface {
 	Purchase(context.Context, NumberPurchase) (*NumberResult, error)
 	Check(context.Context, string) (*NumberStatus, error)

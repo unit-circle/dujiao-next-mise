@@ -30,6 +30,7 @@ import (
 )
 
 type supplier struct {
+	suggestion          *contract.Recommendation
 	prices              []contract.NumberPrice
 	checkErr, cancelErr error
 	calls               atomic.Int32

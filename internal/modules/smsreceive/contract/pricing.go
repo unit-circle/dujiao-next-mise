@@ -9,14 +9,33 @@ type PricingProvider interface {
 	Prices(context.Context) ([]NumberPrice, error)
 }
 
+// RecommendationProvider is a read-only capability. A missing suggestion
+// must never be replaced with the cheapest item in the local catalog.
+type RecommendationProvider interface {
+	Recommendation(context.Context) (*Recommendation, error)
+}
+
+type Recommendation struct {
+	CountryID   int
+	CostUSD     string
+	Stock       int
+	SuccessRate float64
+	Measured    *bool
+}
+
 type NumberCountry struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Code     string `json:"code"`
-	DialCode string `json:"dial_code"`
+	Stock        *int     `json:"stock,omitempty"`
+	SuccessRate  *float64 `json:"success_rate,omitempty"`
+	RateMeasured *bool    `json:"rate_measured,omitempty"`
+	PriceCNY     string   `json:"price_cny,omitempty"`
+	ID           int      `json:"id"`
+	Name         string   `json:"name"`
+	Code         string   `json:"code"`
+	DialCode     string   `json:"dial_code"`
 }
 
 type NumberPrice struct {
+	Stock       *int   `json:"-"`
 	CountryID   int    `json:"country_id"`
 	CountryName string `json:"country_name"`
 	CountryCode string `json:"country_code"`

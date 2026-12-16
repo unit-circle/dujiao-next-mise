@@ -3,6 +3,14 @@ package domain
 import "time"
 
 type NumberQuote struct {
+	ResendOf    string `gorm:"type:varchar(36)" json:"resend_of,omitempty"`
+	ServiceID   int    `json:"service_id,omitempty"`
+	ServiceName string `json:"service_name,omitempty"`
+	PricingMode string `json:"pricing_mode,omitempty"`
+	// Read-only display metadata for the initial response, never an order input.
+	Stock        *int      `gorm:"-" json:"stock,omitempty"`
+	SuccessRate  *float64  `gorm:"-" json:"success_rate,omitempty"`
+	RateMeasured *bool     `gorm:"-" json:"rate_measured,omitempty"`
 	ID           string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
 	UserID       uint      `gorm:"not null;index" json:"-"`
 	CountryID    int       `json:"country_id"`
@@ -20,6 +28,11 @@ type NumberQuote struct {
 func (NumberQuote) TableName() string { return "sms_number_quotes" }
 
 type NumberOrder struct {
+	ResendOf          string     `gorm:"type:varchar(36)" json:"resend_of,omitempty"`
+	ResendID          string     `gorm:"type:varchar(36)" json:"resend_id,omitempty"`
+	ServiceID         int        `json:"service_id,omitempty"`
+	ServiceName       string     `json:"service_name,omitempty"`
+	PricingMode       string     `json:"pricing_mode,omitempty"`
 	ActualCostUSD     string     `json:"-"`
 	ProviderStatus    string     `json:"-"`
 	ProviderCheckedAt *time.Time `json:"-"`

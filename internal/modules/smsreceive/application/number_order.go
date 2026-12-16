@@ -41,44 +41,52 @@ func (s *Service) numberProvider() (contract.NumberProvider, error) {
 
 // Price catalog requests are shared across users; no allocation happens here.
 func (s *Service) NumberCountries(ctx context.Context) ([]contract.NumberCountry, error) {
-	prices, _, err := s.numberPrices(ctx)
+	prices, cfg, _, err := s.numberPrices(ctx)
 	if err != nil {
 		return nil, err
 	}
 	v := []contract.NumberCountry{}
-	seen := map[int]bool{}
+	positions := make(map[int]int)
 	for _, p := range prices {
-		if !seen[p.CountryID] {
-			seen[p.CountryID] = true
-			v = append(v, contract.NumberCountry{ID: p.CountryID, Name: p.CountryName, Code: p.CountryCode})
+		price, e := RetailPrice(p.CostUSD, cfg.SMSPoolExchangeRate, cfg.SMSPoolMarkupCNY)
+		if e != nil {
+			return nil, contract.ErrUpstream
 		}
+		if i, exists := positions[p.CountryID]; exists {
+			if decimal.RequireFromString(price).LessThan(decimal.RequireFromString(v[i].PriceCNY)) {
+				v[i].PriceCNY = price
+			}
+			continue
+		}
+		positions[p.CountryID] = len(v)
+		v = append(v, contract.NumberCountry{ID: p.CountryID, Name: p.CountryName, Code: p.CountryCode, PriceCNY: price})
 	}
 	return v, nil
 }
-func (s *Service) numberPrices(ctx context.Context) ([]contract.NumberPrice, *domain.Settings, error) {
+func (s *Service) numberPrices(ctx context.Context) ([]contract.NumberPrice, *domain.Settings, contract.PricingProvider, error) {
 	if s.currency != nil {
 		currency, e := s.currency()
 		if e != nil || currency != "CNY" {
-			return nil, nil, contract.ErrDisabled
+			return nil, nil, nil, contract.ErrDisabled
 		}
 	}
 	p, cfg, err := s.pricingProvider()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if !cfg.SMSPoolEnabled || !pricingSettings(cfg).Configured {
-		return nil, nil, contract.ErrDisabled
+		return nil, nil, nil, contract.ErrDisabled
 	}
 	s.pricesMu.Lock()
 	defer s.pricesMu.Unlock()
 	if s.pricesAt.IsZero() || s.now().Sub(s.pricesAt) >= 30*time.Second {
 		rows, err := p.Prices(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		s.prices, s.pricesAt = rows, s.now()
 	}
-	return append([]contract.NumberPrice(nil), s.prices...), cfg, nil
+	return append([]contract.NumberPrice(nil), s.prices...), cfg, p, nil
 }
 func (s *Service) QuoteNumber(ctx context.Context, user uint, country int) (*domain.NumberQuote, error) {
 	if user == 0 || country < 0 {
@@ -88,29 +96,45 @@ func (s *Service) QuoteNumber(ctx context.Context, user uint, country int) (*dom
 	if err != nil {
 		return nil, err
 	}
-	prices, cfg, err := s.numberPrices(ctx)
+	prices, cfg, provider, err := s.numberPrices(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var rec *contract.Recommendation
+	var recommendedCost decimal.Decimal
+	if country == 0 {
+		var e error
+		source, ok := provider.(contract.RecommendationProvider)
+		if !ok {
+			return nil, contract.ErrUpstream
+		}
+		rec, e = source.Recommendation(ctx)
+		if e != nil {
+			return nil, e
+		}
+		if rec == nil || rec.Stock <= 0 || rec.CountryID <= 0 {
+			return nil, contract.ErrNotFound
+		}
+		recommendedCost, e = pricingDecimal(rec.CostUSD, false, 1000000)
+		if e != nil {
+			return nil, contract.ErrUpstream
+		}
+		country = rec.CountryID
 	}
 	var best *contract.NumberPrice
 	for i := range prices {
 		p := &prices[i]
-		if country != 0 && p.CountryID != country {
+		if p.CountryID != country {
 			continue
 		}
 		cost, e := pricingDecimal(p.CostUSD, false, 1000000)
 		if e != nil {
 			return nil, contract.ErrUpstream
 		}
-		if country == 0 {
-			retail, err := RetailPrice(p.CostUSD, cfg.SMSPoolExchangeRate, cfg.SMSPoolMarkupCNY)
-			if err != nil {
-				return nil, contract.ErrUpstream
-			}
-			price := decimal.RequireFromString(retail)
-			if price.LessThan(decimal.NewFromInt(1)) || price.GreaterThan(decimal.NewFromInt(3)) {
-				continue
-			}
+		// The suggestion is country-level. Never silently change its price
+		// when the current catalog lacks the corresponding quote.
+		if rec != nil && !cost.Equal(recommendedCost) {
+			continue
 		}
 		if best == nil {
 			best = p
@@ -129,6 +153,11 @@ func (s *Service) QuoteNumber(ctx context.Context, user uint, country int) (*dom
 		return nil, err
 	}
 	q := &domain.NumberQuote{ID: uuid.NewString(), UserID: user, CountryID: best.CountryID, CountryName: best.CountryName, CountryCode: best.CountryCode, PoolID: best.PoolID, CostUSD: best.CostUSD, ExchangeRate: cfg.SMSPoolExchangeRate, MarkupCNY: cfg.SMSPoolMarkupCNY, PriceCNY: retail, CreatedAt: s.now(), ExpiresAt: s.now().Add(time.Minute)}
+	if rec != nil {
+		q.Stock = &rec.Stock
+		q.SuccessRate = &rec.SuccessRate
+		q.RateMeasured = rec.Measured
+	}
 	return q, store.CreateNumberQuote(q)
 }
 func (s *Service) BuyNumber(ctx context.Context, user uint, quote string) (*domain.NumberOrder, error) {
@@ -182,7 +211,7 @@ func (s *Service) BuyNumberWithMethod(ctx context.Context, user uint, quote, met
 		if e != nil {
 			return e
 		}
-		if q == nil {
+		if q == nil || q.ResendOf != "" {
 			return contract.ErrNotFound
 		}
 		if !s.now().Before(q.ExpiresAt) {
@@ -199,7 +228,7 @@ func (s *Service) BuyNumberWithMethod(ctx context.Context, user uint, quote, met
 		if e != nil {
 			return contract.ErrInvalid
 		}
-		order = &domain.NumberOrder{ID: uuid.NewString(), UserID: user, QuoteID: q.ID, CountryID: q.CountryID, CountryName: q.CountryName, CountryCode: q.CountryCode, PoolID: q.PoolID, CostUSD: q.CostUSD, PriceCNY: q.PriceCNY, Status: "creating", CreatedAt: s.now(), UpdatedAt: s.now(), NextPollAt: s.now()}
+		order = &domain.NumberOrder{ID: uuid.NewString(), UserID: user, QuoteID: q.ID, ServiceID: q.ServiceID, ServiceName: q.ServiceName, PricingMode: q.PricingMode, CountryID: q.CountryID, CountryName: q.CountryName, CountryCode: q.CountryCode, PoolID: q.PoolID, CostUSD: q.CostUSD, PriceCNY: q.PriceCNY, Status: "creating", CreatedAt: s.now(), UpdatedAt: s.now(), NextPollAt: s.now()}
 		order.PaymentMethod = method
 		if method == "balance" {
 			if e := s.wallet.ChangeServiceBalance(tx, wallet.ServiceBalanceInput{UserID: user, Reference: "sms:" + order.ID, Amount: money.FromDecimal(amount)}); e != nil {
@@ -276,6 +305,20 @@ func (s *Service) RefreshNumber(ctx context.Context, user uint, id string, cance
 		if finalNumber(order.Status) {
 			return nil
 		}
+		if order.ResendOf != "" {
+			if cancel {
+				return contract.ErrInvalid
+			}
+			// Never retry a resend as a new purchase, even after a crash.
+			if order.ProviderID == "" {
+				if !order.NextPollAt.After(s.now()) {
+					order.Status = "manual_review"
+					order.ProviderError = "resend_unconfirmed"
+					return tx.SaveNumberOrder(order)
+				}
+				return nil
+			}
+		}
 		alreadyCancelling := order.CancelRequested
 		if cancel {
 			order.CancelRequested = true
@@ -323,10 +366,10 @@ func (s *Service) RefreshNumber(ctx context.Context, user uint, id string, cance
 		callCtx, stop := context.WithTimeout(ctx, 40*time.Second)
 		defer stop()
 		if order.ProviderID == "" {
-			purchased, callErr = p.Purchase(callCtx, contract.NumberPurchase{CountryID: order.CountryID, PoolID: order.PoolID, MaxPriceUSD: order.CostUSD, Key: order.ID})
+			purchased, callErr = p.Purchase(callCtx, contract.NumberPurchase{ServiceID: order.ServiceID, PricingMode: order.PricingMode, CountryID: order.CountryID, PoolID: order.PoolID, MaxPriceUSD: order.CostUSD, Key: order.ID})
 		} else {
 			status, callErr = p.Check(callCtx, order.ProviderID)
-			if callErr == nil && status != nil && status.Status == "waiting" && order.Status != "code_pending" && (order.CancelRequested || (order.ExpiresAt != nil && !s.now().Before(*order.ExpiresAt))) {
+			if order.ResendOf == "" && callErr == nil && status != nil && status.Status == "waiting" && order.Status != "code_pending" && (order.CancelRequested || (order.ExpiresAt != nil && !s.now().Before(*order.ExpiresAt))) {
 				action, callErr = p.Cancel(callCtx, order.ProviderID)
 			}
 		}
@@ -382,6 +425,13 @@ func (s *Service) RefreshNumber(ctx context.Context, user uint, id string, cance
 			current.Status = "waiting"
 		} else if status != nil {
 			current.ProviderStatus = status.Status
+			if current.ResendOf != "" {
+				if e := s.applyResendStatus(tx, current, status); e != nil {
+					return e
+				}
+				order = current
+				return tx.SaveNumberOrder(current)
+			}
 			switch status.Status {
 			case "received":
 				current.Status = "received"
