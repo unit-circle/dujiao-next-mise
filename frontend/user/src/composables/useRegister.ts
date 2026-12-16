@@ -3,6 +3,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useI18n } from 'vue-i18n'
 import { debounceAsync } from '../utils/debounce'
+import { registrationErrorField } from '../utils/registrationError'
 import { useAppStore } from '../stores/app'
 import type { CaptchaPayload } from '../api'
 import ImageCaptcha from '../components/captcha/ImageCaptcha.vue'
@@ -10,7 +11,7 @@ import TurnstileCaptcha from '../components/captcha/TurnstileCaptcha.vue'
 import { useFormValidation, getPasswordStrength } from './useFormValidation'
 
 /**
- * 用户注册页共享逻辑（classic + vault 双模板共用）。
+ * 用户注册页共享逻辑（classic、vault、atelier 共用）。
  * 完整保留原 views/auth/Register.vue 的行为，仅抽离为 composable。
  */
 export function useRegister() {
@@ -37,6 +38,8 @@ export function useRegister() {
 
   const passwordStrength = computed(() => getPasswordStrength(password.value))
   const error = ref('')
+  const codeError = ref('')
+  const passwordError = ref('')
   const sending = ref(false)
   const countdown = ref(0)
   const captchaPayload = ref<CaptchaPayload>({})
@@ -122,6 +125,15 @@ export function useRegister() {
   formValidation.addRule('email', emailDomainRule)
   formValidation.addRule('password', formValidation.requiredRule())
   formValidation.addRule('password', formValidation.minLengthRule(6))
+  formValidation.addRule('password', () => passwordError.value || null)
+
+  watch(password, () => {
+    passwordError.value = ''
+    if (formValidation.hasError('password')) formValidation.validateField('password', password.value)
+  })
+  watch([code, registrationEmail], () => {
+    codeError.value = ''
+  })
 
   const startCountdown = () => {
     countdown.value = 60
@@ -196,6 +208,7 @@ export function useRegister() {
         captcha_payload: getCaptchaPayload(),
       })
       startCountdown()
+      codeError.value = ''
     } catch (err: any) {
       error.value = err.message || t('auth.register.errors.sendCodeFailed')
       if (captchaProvider.value === 'image') {
@@ -212,8 +225,11 @@ export function useRegister() {
 
   const performRegister = async () => {
     error.value = ''
+    codeError.value = ''
     const currentEmail = registrationEmail.value
-    if (!formValidation.validateAll({ email: currentEmail, password: password.value })) return
+    const currentPassword = password.value
+    const currentCode = code.value
+    if (!formValidation.validateAll({ email: currentEmail, password: currentPassword })) return
     if (emailVerificationEnabled.value && !code.value) return
     if (inviteCodeMissing()) return
     if (!agreed.value) {
@@ -223,14 +239,25 @@ export function useRegister() {
     try {
       await userAuthStore.register({
         email: currentEmail,
-        password: password.value,
-        code: emailVerificationEnabled.value ? code.value : '',
+        password: currentPassword,
+        code: emailVerificationEnabled.value ? currentCode : '',
         agreement_accepted: agreed.value,
         invite_code: inviteOnlyEnabled.value ? inviteCode.value.trim() : undefined,
       })
       router.push('/me/orders')
     } catch (err: any) {
-      error.value = err.message || t('auth.register.errors.registerFailed')
+      const message = err.message || t('auth.register.errors.registerFailed')
+      const field = registrationErrorField(message)
+      if (field === 'password') {
+        if (currentPassword !== password.value) return
+        passwordError.value = message
+        formValidation.touchField('password', currentPassword)
+      } else if (field === 'code' && emailVerificationEnabled.value) {
+        if (currentCode !== code.value || currentEmail !== registrationEmail.value) return
+        codeError.value = message
+      } else {
+        error.value = message
+      }
     }
   }
 
@@ -256,6 +283,7 @@ export function useRegister() {
     loginLink,
     passwordStrength,
     error,
+    codeError,
     sending,
     countdown,
     captchaPayload,

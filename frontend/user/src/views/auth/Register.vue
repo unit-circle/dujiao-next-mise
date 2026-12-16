@@ -90,6 +90,8 @@
             <div class="relative">
               <Input
                 v-model="password"
+                :aria-invalid="formValidation.hasError('password') || undefined"
+                :aria-describedby="formValidation.hasError('password') ? 'register-password-error' : undefined"
                 :type="showPassword ? 'text' : 'password'"
                 required
                 class="h-11 pr-10"
@@ -106,7 +108,7 @@
                 <Eye v-else class="h-4 w-4" />
               </button>
             </div>
-            <p v-if="formValidation.hasError('password')" class="mt-1.5 text-xs text-destructive">
+              <p id="register-password-error" role="alert" v-if="formValidation.hasError('password')" class="mt-1.5 text-xs text-destructive">
               {{ formValidation.getError('password') }}
             </p>
             <div v-if="password && !formValidation.hasError('password')" class="mt-2 flex items-center gap-2">
@@ -144,7 +146,7 @@
           <VerificationCodeField v-if="emailVerificationEnabled"
             v-model="code" :label="t('auth.register.codeLabel')"
             :placeholder="t('auth.register.codePlaceholder')"
-            :sending="sending" :countdown="countdown" :error-message="error" required
+            :sending="sending" :countdown="countdown" :error-message="codeError" required
             @send="handleSendCode"
           />
 
@@ -208,7 +210,7 @@ const { t } = useI18n()
 const {
   userAuthStore, brandSiteName,
   email, emailLocalPart, selectedEmailDomain, password, showPassword, code, agreed, inviteCode, inviteOnlyEnabled, loginLink,
-  passwordStrength, error, sending, countdown,
+  passwordStrength, error, codeError, sending, countdown,
   captchaPayload, turnstileToken, imageCaptchaRef, turnstileRef,
   captchaProvider, sendCodeCaptchaEnabled, turnstileSiteKey,
   registrationEnabled, emailVerificationEnabled,
