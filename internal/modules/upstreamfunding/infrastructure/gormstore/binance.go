@@ -50,7 +50,7 @@ func (r *Store) LockBinance(p d.FundingPolicy, row d.BinanceOrder) error {
 		if result.Error != nil || result.RowsAffected != 1 {
 			return staleBinance
 		}
-		return nil
+		return startDeposit(tx, row.Deposit)
 	})
 }
 func (r *Store) MoveBinance(row d.BinanceOrder, from string) error {

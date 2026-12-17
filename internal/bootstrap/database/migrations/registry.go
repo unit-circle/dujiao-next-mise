@@ -123,6 +123,8 @@ func AutoMigrate() error {
 		&fundingdomain.BitgetWithdrawal{},
 		&fundingdomain.EVMBinding{},
 		&fundingdomain.BinanceOrder{},
+		&fundingdomain.BitgetPayout{},
+		&fundingdomain.AnyshDeposit{},
 		&mappingdomain.Mapping{},
 		&mappingdomain.SKUMapping{},
 		&procurementdomain.Order{},

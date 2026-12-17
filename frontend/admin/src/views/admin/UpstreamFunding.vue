@@ -5,7 +5,9 @@ import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { Plus, Settings2, ArrowUpRight, Wallet, Landmark } from 'lucide-vue-next'
+import { CreditCard, Plus, Settings2, ArrowUpRight, Wallet, Landmark } from 'lucide-vue-next'
+import AnyshFunding from './AnyshFunding.vue'
+import type { Recipient } from './WithdrawalBook.vue'
 import BinanceWithdrawal from './BinanceWithdrawal.vue'
 import BitgetExchange from './BitgetExchange.vue'
 import EvmWithdrawal from './EvmWithdrawal.vue'
@@ -35,12 +37,30 @@ const savedExchange = ref('')
 const platforms = [
   { id: 'okx', title: 'okxTab', icon: Wallet },
   { id: 'bitget', title: 'exchange', icon: ArrowUpRight },
-  { id: 'binance', title: 'bnTab', icon: Landmark }
+  { id: 'binance', title: 'bnTab', icon: Landmark },
+  { id: 'anysh', title: 'anyshTab', icon: CreditCard }
 ] as const
 const platform = ref<typeof platforms[number]['id']>('okx')
+const anyshConfigured = ref(false)
+const initial = ref<Recipient>()
+const startPayout = ref(false)
+function selectPlatform(id:typeof platform.value) {
+  if (platform.value === id) return
+  initial.value = undefined
+  startPayout.value=false
+  platform.value = id
+}
+function startTransfer(id:'okx'|'binance'|'bitget', row?:Recipient) {
+  initial.value = row
+  startPayout.value=id==='bitget'
+  if (id==='okx') destination.value='book'
+  platform.value=id
+  if(id==='okx' && !configured.value) showSettings.value=true
+}
 const binanceConfigured = ref(false)
 const showSettings = ref(false)
 const exchangeConfigured = ref(false)
+const payoutConfigured = ref(false)
 const supplierChain = ref('USDT-Polygon')
 const supplierChains = ref(['USDT-Polygon'])
 const savedBitget = ref('')
@@ -163,8 +183,10 @@ async function load(initial = false, savedWalletRevision?: number, version?: num
   savedSupplier.value = result.settings.address || ''
   savedExtras.value = result.settings.extra_addresses || []
   savedExchange.value = result.settings.exchange_address || ''
+  anyshConfigured.value = !!result.anysh_configured
   binanceConfigured.value = !!result.binance_configured
   exchangeConfigured.value = !!result.exchange_configured
+  payoutConfigured.value = !!result.payout_configured
   savedBitget.value = result.settings.bitget_address || ''
   if (initial) {
     Object.assign(settings, result.settings)
@@ -274,8 +296,16 @@ async function importBook(event:Event) {
   finally { busy.value = false }
 }
 async function exchangeSaved(revision:number) {
-  try { await load(false, revision); message.value = platform.value === 'bitget' ? tr('saved') : '' }
+  try { await load(false, revision); message.value = ['anysh','bitget'].includes(platform.value) ? tr('saved') : '' }
   catch { message.value = tr('refreshFailed') }
+}
+async function addAddress() {
+  if (!configured.value) { showSettings.value = true; return }
+  initial.value=undefined
+  showSettings.value=false
+  destination.value='book'
+  await nextTick()
+  await evmPanel.value?.newAddress()
 }
 async function openBook() {
   if (!configured.value) { showSettings.value = true; return }
@@ -301,7 +331,7 @@ watch(platform, () => {
   clearTerms()
   showSettings.value = false
   if (platform.value === 'okx') void refresh()
-})
+},{flush:'sync'})
 onMounted(() => { void refresh(); timer = setInterval(() => { if (platform.value === 'okx') void refresh() }, 30000) })
 onUnmounted(() => clearInterval(timer))
 </script>
@@ -312,26 +342,29 @@ onUnmounted(() => clearInterval(timer))
       <h2 class="text-xl font-semibold">{{ tr('title') }}</h2>
       <div class="flex gap-2"><Button v-if="platform === 'okx'" variant="outline" :disabled="refreshing" @click="refresh()">{{ tr('refresh') }}</Button><Button variant="ghost" @click="emit('close')">{{ tr('close') }}</Button></div>
     </div>
-    <nav :aria-label="tr('sourceTab')" class="grid grid-cols-3 border-b sm:flex sm:gap-6">
+    <nav :aria-label="tr('sourceTab')" class="grid grid-cols-2 gap-y-3 border-b sm:flex sm:flex-wrap sm:gap-4">
       <button v-for="item in platforms" :key="item.id" type="button" :aria-pressed="platform === item.id"
         class="-mb-px flex min-w-0 items-center justify-center gap-2 border-b-2 px-1 pb-3 text-sm font-semibold sm:px-3"
         :class="platform === item.id ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
-        :disabled="busy" @click="platform = item.id">
+        :disabled="busy" @click="selectPlatform(item.id)">
         <component :is="item.icon" class="hidden size-4 sm:block" aria-hidden="true" />{{ tr(item.title) }}
       </button>
     </nav>
     <p v-if="platform !== 'okx' && message" role="status" class="text-sm">{{ message }}</p>
-    <BitgetExchange v-if="platform === 'bitget'" :base="base + '/exchange'" :book="base + '/books/bitget'"
-      :configured="exchangeConfigured" :wallet="savedBitget" :exchange="savedExchange" :revision="settings.revision" @saved="exchangeSaved" />
-    <BinanceWithdrawal v-else-if="platform === 'binance'" :base="base" :configured="binanceConfigured"
+    <AnyshFunding v-if="platform==='anysh' && ready" :base="base" :configured="anyshConfigured" :revision="settings.revision"
+      :okx="configured" :binance="binanceConfigured" :bitget="payoutConfigured" @saved="exchangeSaved" @transfer="startTransfer" />
+    <p v-else-if="platform==='anysh'" class="text-sm">{{ tr('refreshFailed') }}</p>
+    <BitgetExchange v-else-if="platform === 'bitget'" :start-payout="startPayout" :initial="initial" @leave="initial=undefined" :base="base + '/exchange'" :book="base + '/books/bitget'"
+      :configured="exchangeConfigured" :payout-configured="payoutConfigured" :wallet="savedBitget" :exchange="savedExchange" :revision="settings.revision" @saved="exchangeSaved" />
+    <BinanceWithdrawal v-else-if="platform === 'binance'" :initial="initial" @leave="initial=undefined" :base="base" :configured="binanceConfigured"
       :revision="settings.revision" @saved="exchangeSaved" />
     <template v-else>
       <div class="flex flex-wrap items-center gap-2" role="group" :aria-label="tr('destination')">
-        <Button v-for="(name,tab) in {supplier:'supplierManual',evm:'evmTitle',bitget:'bitgetManual'}" :key="tab"
+        <Button v-for="(name,tab) in {book:'customTransfer',supplier:'supplierManual',evm:'evmTitle',bitget:'bitgetManual'}" :key="tab"
           :variant="!showSettings && destination === tab ? 'default' : 'outline'" :aria-pressed="!showSettings && destination === tab"
-          @click="showSettings = false; destination = tab">{{ tr(name) }}</Button>
-        <Button class="sm:ml-auto" :variant="destination === 'book' && !showSettings ? 'default' : 'outline'" :disabled="busy || !ready" @click="openBook">
-          <Plus class="size-4" />{{ tr('savedBook') }}
+          @click="initial=undefined; showSettings = false; destination = tab; tab==='book' && evmPanel?.leaveAdd()">{{ tr(name) }}</Button>
+        <Button class="sm:ml-auto" variant="outline" :disabled="busy || !ready" @click="addAddress">
+          <Plus class="size-4" />{{ tr('newAddr') }}
         </Button>
         <Button :variant="showSettings ? 'secondary' : 'ghost'" :aria-pressed="showSettings" @click="showSettings = !showSettings">
           <Settings2 class="size-4" />{{ tr('optionsTab') }}
@@ -352,6 +385,8 @@ onUnmounted(() => clearInterval(timer))
             <Input v-model="keys[field]" type="password" autocomplete="new-password" :placeholder="configured ? '••••••••' : ''" />
           </label>
         </div>
+        <h3 class="border-t pt-4 font-semibold">{{ tr('presetAddresses') }}</h3>
+        <p class="text-sm text-muted-foreground">{{ tr('customHelp') }}</p>
         <div class="grid gap-3 md:grid-cols-2">
           <div class="min-w-0 space-y-1">
             <label for="funding-supplier-address" class="text-sm">{{ tr('supplierAddress') }}</label>
@@ -381,7 +416,7 @@ onUnmounted(() => clearInterval(timer))
             <input class="block w-full rounded-md border p-2" type="file" accept=".json,application/json" :disabled="!ready || busy" @change="importBook" />
           </label>
         </div>
-        <div class="flex items-center gap-2"><Switch id="upstream-auto-funding" v-model="settings.enabled" /><label for="upstream-auto-funding" class="font-semibold">{{ tr('auto') }}</label></div>
+        <div class="flex items-center gap-2 border-t pt-4"><Switch id="upstream-auto-funding" v-model="settings.enabled" /><label for="upstream-auto-funding" class="font-semibold">{{ tr('auto') }}</label></div>
         <div v-show="settings.enabled" class="grid gap-3 md:grid-cols-3">
           <label v-for="field in (['threshold','target','auto_limit'] as const)" :key="field" class="text-sm">{{ tr(field) }}<Input v-model="settings[field]" inputmode="decimal" :required="settings.enabled" /></label>
         </div>
@@ -389,7 +424,7 @@ onUnmounted(() => clearInterval(timer))
       </form>
       <p v-if="message" role="status" class="text-sm">{{ message }}</p>
       <div v-show="!showSettings" class="min-w-0 space-y-4">
-      <EvmWithdrawal :wallet="savedBitget" :exchange="savedExchange" v-if="destination === 'evm' || destination === 'book'" :key="destination"
+      <EvmWithdrawal :initial="initial" @leave="initial=undefined" :wallet="savedBitget" :exchange="savedExchange" v-if="destination === 'evm' || destination === 'book'" :key="destination"
         :exchange-only="destination === 'evm'" :exchange-configured="exchangeConfigured" :wallet-configured="walletConfigured"
         @open-book="openBook" ref="evmPanel" :base="base + '/evm'" :configured="configured"
         :format-issue="issue" @balance-change="refresh" />

@@ -2,6 +2,8 @@ package upstreamfunding
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/dujiao-next/internal/app/container"
@@ -9,6 +11,7 @@ import (
 	"github.com/dujiao-next/internal/i18n"
 	fundingapp "github.com/dujiao-next/internal/modules/upstreamfunding/application"
 	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
+	"github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/anysh"
 	gw "github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/gateway"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
@@ -33,6 +36,16 @@ func Register(admin gin.IRoutes, c *container.Container) {
 	admin.POST("/upstream-funding/:id/finish-review", s.handle("finish-review"))
 	admin.POST("/upstream-funding/:id/cancel", s.handle("cancel"))
 	admin.GET("/upstream-funding/:id/supplier-networks", s.handle("supplier-networks"))
+	admin.GET("/upstream-funding/:id/anysh/deposits", s.handle("anysh-list"))
+	admin.POST("/upstream-funding/:id/anysh/deposits/:deposit/check", s.handle("anysh-check"))
+	admin.GET("/upstream-funding/:id/anysh/wallet", s.handle("anysh-wallet"))
+	admin.PUT("/upstream-funding/:id/anysh/credentials", s.handle("anysh-credentials"))
+	admin.GET("/upstream-funding/:id/exchange/payout", s.handle("payout-view"))
+	admin.PUT("/upstream-funding/:id/exchange/payout/credentials", s.handle("payout-credentials"))
+	admin.POST("/upstream-funding/:id/exchange/payout/preview", s.handle("payout-preview"))
+	admin.POST("/upstream-funding/:id/exchange/payout/confirm", s.handle("payout-confirm"))
+	admin.POST("/upstream-funding/:id/exchange/payout/cancel", s.handle("payout-cancel"))
+	admin.POST("/upstream-funding/:id/exchange/payout/lookup", s.handle("payout-lookup"))
 	admin.POST("/upstream-funding/:id/exchange/preview", s.handle("exchange-preview"))
 	admin.GET("/upstream-funding/:id/exchange", s.handle("exchange"))
 	admin.PUT("/upstream-funding/:id/exchange/credentials", s.handle("exchange-credentials"))
@@ -118,7 +131,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		if e == nil {
 			gatewayPolicy := p
 			// Independent exchange operations do not require the OKX credentials.
-			if strings.HasPrefix(action, "bn-") || strings.HasPrefix(action, "book-") || strings.HasPrefix(action, "exchange") {
+			if strings.HasPrefix(action, "anysh-") || strings.HasPrefix(action, "payout-") || strings.HasPrefix(action, "bn-") || strings.HasPrefix(action, "book-") || strings.HasPrefix(action, "exchange") {
 				gatewayPolicy.Secrets = ""
 			}
 			g, e = s.gateway(id, gatewayPolicy)
@@ -131,6 +144,33 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		var result any
 		switch action {
+		case "anysh-list", "anysh-check":
+			if _, ok := ginutil.GetAdminID(c); !ok {
+				return
+			}
+			if action == "anysh-list" {
+				result, e = s.db.AnyshHistory(id)
+			} else {
+				var v d.AnyshDeposit
+				v, e = s.db.AnyshByID(id, c.Param("deposit"))
+				if e == nil {
+					e = s.checkDeposit(ctx, p, v)
+				}
+				if e == nil {
+					result, e = s.db.AnyshByID(id, v.ID)
+				}
+			}
+		case "anysh-wallet", "anysh-credentials":
+			if _, ok := ginutil.GetAdminID(c); !ok {
+				return
+			}
+			result, e = s.anysh(c, p, g, action)
+		case "payout-view", "payout-credentials", "payout-preview", "payout-confirm", "payout-cancel", "payout-lookup":
+			admin, ok := ginutil.GetAdminID(c)
+			if !ok {
+				return
+			}
+			result, e = s.payoutCommand(c, p, g, action, admin)
 		case "book-list", "book-networks", "book-add", "book-remove", "bn-view", "bn-credentials", "bn-preview", "bn-confirm", "bn-cancel", "bn-lookup":
 			admin, ok := ginutil.GetAdminID(c)
 			if !ok {
@@ -165,7 +205,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		case "view":
 			var orders []d.FundingOrder
 			orders, e = s.db.FundingHistory(id)
-			result = gin.H{"settings": p, "configured": p.Secrets != "", "binance_configured": p.BinanceSecrets != "", "exchange_configured": p.ExchangeSecrets != "", "bitget_configured": p.BitgetSecrets != "", "orders": orders}
+			result = gin.H{"settings": p, "configured": p.Secrets != "", "anysh_configured": p.AnyshSecrets != "", "payout_configured": p.PayoutSecrets != "", "binance_configured": p.BinanceSecrets != "", "exchange_configured": p.ExchangeSecrets != "", "bitget_configured": p.BitgetSecrets != "", "orders": orders}
 		case "save":
 			var in settings
 			if e = c.ShouldBindJSON(&in); e == nil {
@@ -274,6 +314,9 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 				if readErr.Service == "exchange" {
 					key = "error.exchange_read"
 				}
+				if strings.HasPrefix(action, "payout-") {
+					key = "error.payout_read"
+				}
 				if readErr.Service == "polygon" {
 					key = "error.polygon_read"
 				}
@@ -296,7 +339,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 				return
 			}
 			switch e.Error() {
-			case "bn_state", "bn_read", "bn_amount", "bn_permission", "bn_whitelist", "bn_changed", "bn_unknown", "bn_travel", "book_entry", "evm_network":
+			case "anysh_read", "anysh_changed", "payout_rejected", "payout_unknown", "payout_read", "payout_amount", "payout_state", "payout_changed", "bn_state", "bn_read", "bn_amount", "bn_permission", "bn_whitelist", "bn_changed", "bn_unknown", "bn_travel", "book_entry", "evm_network":
 				ginutil.RespondError(c, response.CodeBadRequest, "error."+e.Error(), nil)
 				return
 			}
@@ -352,6 +395,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 
 func (s *Service) evmCommand(c *gin.Context, action string, p d.FundingPolicy, g gw.Client) (any, error) {
 	wallet := fundingapp.NewEVMService(s.db, g, p)
+	wallet.Sample = s.sampler(p)
 	if action == "evm-lookup" && p.BitgetSecrets != "" {
 		reader, err := s.bitgetReader(p)
 		if err == nil {
@@ -397,6 +441,7 @@ func (s *Service) evmCommand(c *gin.Context, action string, p d.FundingPolicy, g
 		return result, err
 	case "evm-bind":
 		var in struct {
+			Anysh                 bool
 			Label, Address, Asset string
 			Networks              []d.EVMNetwork
 			Acknowledged          bool
@@ -404,7 +449,7 @@ func (s *Service) evmCommand(c *gin.Context, action string, p d.FundingPolicy, g
 		if err := c.ShouldBindJSON(&in); err != nil {
 			return nil, err
 		}
-		return nil, wallet.Bind(ctx, in.Label, in.Address, in.Asset, in.Networks, in.Acknowledged)
+		return nil, wallet.Bind(ctx, in.Label, in.Address, in.Asset, in.Networks, in.Acknowledged, in.Anysh)
 	}
 	var in struct {
 		ID, Binding, Amount string
@@ -576,7 +621,7 @@ func (s *Service) exchangeCommand(c *gin.Context, p d.FundingPolicy, action stri
 	return nil, errors.New("exchange_mismatch")
 }
 
-const bitgetBook = "preview:bitget"
+const bitgetBook = d.BitgetBook
 
 func (s *Service) exchangeOps(c *gin.Context, p d.FundingPolicy, g gw.Client, action string, admin uint) (any, error) {
 	ctx := c.Request.Context()
@@ -648,6 +693,7 @@ func (s *Service) book(c *gin.Context, p d.FundingPolicy, action string, bn fund
 	}
 	invalid := errors.New("book_entry")
 	var in struct {
+		Anysh                                  bool
 		Label, Address, Chain, Asset, Contract string
 		Acknowledged                           bool
 	}
@@ -657,7 +703,7 @@ func (s *Service) book(c *gin.Context, p d.FundingPolicy, action string, bn fund
 			return nil, invalid
 		}
 		in.Label = strings.TrimSpace(in.Label)
-		if !fundingapp.ValidBookEntry(in.Label, in.Address, p) || strings.EqualFold(in.Address, in.Contract) || bn == nil && strings.EqualFold(in.Address, p.ExchangeAddress) {
+		if in.Anysh && (strings.EqualFold(in.Address, p.ExchangeAddress) || strings.EqualFold(in.Address, p.BitgetAddress)) || !fundingapp.ValidBookEntry(in.Label, in.Address, p) || strings.EqualFold(in.Address, in.Contract) || bn == nil && strings.EqualFold(in.Address, p.ExchangeAddress) {
 			return nil, invalid
 		}
 	}
@@ -690,7 +736,7 @@ func (s *Service) book(c *gin.Context, p d.FundingPolicy, action string, bn fund
 		if n.Chain != in.Chain || n.Contract != in.Contract {
 			continue
 		}
-		entry := d.EVMBinding{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), ConnectionID: p.ConnectionID, Account: acct, Label: in.Label, Address: strings.ToLower(in.Address), Asset: in.Asset, Chain: n.Chain, Contract: n.Contract}
+		entry := d.EVMBinding{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), ConnectionID: p.ConnectionID, Account: acct, Label: in.Label, Anysh: in.Anysh, Address: strings.ToLower(in.Address), Asset: in.Asset, Chain: n.Chain, Contract: n.Contract}
 		if bn != nil {
 			if e := bn.Allowed(ctx, entry); e != nil {
 				return nil, e
@@ -714,7 +760,7 @@ func (s *Service) binanceService(p d.FundingPolicy, readers bool) (fundingapp.Bi
 		return fundingapp.BinanceService{}, errors.New("bn_read")
 	}
 	api := gw.NewBinance(s.client, keys)
-	service := fundingapp.BinanceService{DB: s.db, API: api, Policy: p}
+	service := fundingapp.BinanceService{Sample: s.sampler(p), DB: s.db, API: api, Policy: p}
 	if readers {
 		if reader, e := s.exchangeReader(p); e == nil {
 			service.Deposits = reader
@@ -724,4 +770,128 @@ func (s *Service) binanceService(p d.FundingPolicy, readers bool) (fundingapp.Bi
 		}
 	}
 	return service, nil
+}
+
+func (s *Service) payoutCommand(c *gin.Context, p d.FundingPolicy, g gw.Client, action string, admin uint) (any, error) {
+	ctx := c.Request.Context()
+	if admin == 0 || !g.Active && action != "payout-view" && action != "payout-lookup" && action != "payout-cancel" {
+		return nil, fundingapp.ErrPayoutState
+	}
+	if action == "payout-credentials" {
+		var input struct {
+			gw.Credentials
+			Revision uint
+		}
+		if c.ShouldBindJSON(&input) != nil || p.Revision != input.Revision {
+			return nil, fundingapp.ErrPayoutState
+		}
+		for _, v := range []string{input.Key, input.Secret, input.Passphrase} {
+			if v == "" || len(v) > 512 || strings.TrimSpace(v) != v || strings.ContainsAny(v, "\r\n") {
+				return nil, payoutRead
+			}
+		}
+		if err := gw.NewPayoutClient(s.client, input.Credentials).TestRead(ctx); err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(input.Credentials)
+		if err != nil {
+			return nil, payoutRead
+		}
+		p.PayoutSecrets, err = crypto.Encrypt(crypto.DeriveKey(s.c.Config.App.SecretKey), string(raw))
+		if err != nil {
+			return nil, payoutRead
+		}
+		if p.Revision == 0 {
+			p.SupplierKeyHash = g.SupplierKeyHash()
+		}
+		if err = s.db.SaveFundingPolicy(p); err != nil {
+			return nil, fundingapp.ErrPayoutState
+		}
+		return nil, nil
+	}
+	if action == "payout-view" {
+		if coin := c.Query("asset"); coin != "" {
+			api, err := s.payoutClient(p)
+			if err != nil {
+				return nil, err
+			}
+			balance, err := api.Balance(ctx, coin)
+			if err != nil {
+				return nil, err
+			}
+			routes, err := api.Routes(ctx, coin)
+			if err != nil {
+				return nil, err
+			}
+			return gin.H{"asset": coin, "available": balance, "routes": routes}, nil
+		}
+		return s.db.Payouts(p.ConnectionID)
+	}
+	var in fundingapp.PayoutInput
+	if c.ShouldBindJSON(&in) != nil {
+		return nil, fundingapp.ErrPayoutState
+	}
+	api, err := s.payoutClient(p)
+	if err != nil {
+		return nil, err
+	}
+	svc := fundingapp.PayoutService{Sample: s.sampler(p), DB: s.db, API: api}
+	return svc.Command(ctx, p, in, admin, action)
+}
+
+func (s *Service) anysh(c *gin.Context, p d.FundingPolicy, g gw.Client, action string) (anysh.Wallet, error) {
+	var keys anysh.Credentials
+	if action == "anysh-wallet" {
+		if p.AnyshSecrets == "" {
+			return anysh.Wallet{}, anysh.ErrRead
+		}
+		raw, err := s.c.SiteConnectionService.DecryptSecret(p.AnyshSecrets)
+		if err != nil || json.Unmarshal([]byte(raw), &keys) != nil {
+			return anysh.Wallet{}, anysh.ErrRead
+		}
+		return keys.Wallet(c.Request.Context(), s.client)
+	}
+	var in struct {
+		anysh.Credentials
+		Revision uint `json:"revision"`
+	}
+	if !g.Active || c.ShouldBindJSON(&in) != nil || in.Revision != p.Revision {
+		return anysh.Wallet{}, errors.New("anysh_changed")
+	}
+	keys = in.Credentials
+	w, err := keys.Wallet(c.Request.Context(), s.client)
+	if err != nil {
+		return anysh.Wallet{}, err
+	}
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return anysh.Wallet{}, anysh.ErrRead
+	}
+	p.AnyshSecrets, err = crypto.Encrypt(crypto.DeriveKey(s.c.Config.App.SecretKey), string(raw))
+	if err != nil {
+		return anysh.Wallet{}, anysh.ErrRead
+	}
+	if p.Revision == 0 {
+		p.SupplierKeyHash = g.SupplierKeyHash()
+	}
+	if err = s.db.SaveFundingPolicy(p); err != nil {
+		return anysh.Wallet{}, errors.New("anysh_changed")
+	}
+	return w, nil
+}
+
+func (s *Service) sampler(p d.FundingPolicy) fundingapp.BalanceSampler {
+	if p.AnyshSecrets == "" {
+		return nil
+	}
+	return func(ctx context.Context) (string, string, string, error) {
+		var keys anysh.Credentials
+		raw, err := s.c.SiteConnectionService.DecryptSecret(p.AnyshSecrets)
+		if err != nil || json.Unmarshal([]byte(raw), &keys) != nil {
+			return "", "", "", anysh.ErrRead
+		}
+		w, err := keys.Wallet(ctx, s.client)
+		digest := sha256.Sum256([]byte(p.AnyshSecrets))
+		return w.Balance, w.Currency, hex.EncodeToString(digest[:]), err
+	}
 }

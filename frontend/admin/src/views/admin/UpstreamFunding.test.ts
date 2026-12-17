@@ -422,7 +422,7 @@ it('imports twelve recipients into a disabled draft and separates the Bitget pre
   await settle()
   const panel = button(root,'查询余额和网络').closest('section')!
   expect(panel.querySelector('select')?.value).toBe('Plasma')
-  button(panel,'Bitget 出金预览').click()
+  button(panel,'Bitget 提币').click()
   await settle()
   expect(panel.querySelector('select')?.value).toBe('Polygon')
   await enter(panel.querySelector('input[inputmode=decimal]')!, '10')
@@ -458,6 +458,9 @@ it('isolates exchange books and requires a fresh Binance confirmation without re
   await settle()
   expect(root.querySelector<HTMLFormElement>('form')?.style.display).not.toBe('none')
   button(root,'Bitget 交易所').click()
+  await settle()
+  expect(root.textContent).not.toContain('新增提现地址')
+  button(root,'Bitget 提币').click()
   await settle()
   expect(root.textContent).toContain('Bitget 专用')
   expect(root.textContent).not.toContain('欧易连接')
@@ -508,6 +511,9 @@ it('requires address acknowledgement again after editing the note or network', a
   const root=mountFunding()
   await settle()
   button(root,'Bitget 交易所').click()
+  await settle()
+  expect(root.textContent).not.toContain('新增提现地址')
+  button(root,'Bitget 提币').click()
   await settle()
   button(root,'新增提现地址').click()
   await settle()
@@ -564,4 +570,193 @@ it('opens only the saved Bitget Exchange destination and checks a past deposit w
   expect(api.post.mock.calls).toEqual([['/admin/upstream-funding/7/evm/lookup',{id:'old'}]])
   expect(panel.textContent).toContain('已核实到账')
   expect(panel.textContent).toContain('实际到账 12 USDT')
+})
+
+it('previews a Bitget funding payout, requires acknowledgement and never resubmits on timeout', async () => {
+  const base='/admin/upstream-funding/7/exchange/payout'
+  const address='0x'+'a'.repeat(40)
+  const row={id:'example',asset:'USDT',chain:'Polygon',amount:'10',address,fee:'0.07',label:'Wallet',state:'ready',expires:new Date(Date.now()+300000).toISOString()}
+  let list:typeof row[]=[]
+  api.get.mockImplementation(async (url:string)=>{
+    if(url.endsWith('/balances'))return wrap({supplier:{},okx:{}})
+    if(url.endsWith('/books/bitget'))return wrap([])
+    if(url===base)return wrap(list.map(o=>({...o})))
+    if(url===base+'?asset=USDT')return wrap({available:'24',asset:'USDT',routes:[{chain:'Polygon',fee:'0.07',minimum:'5',withdraw:true}]})
+    return wrap({settings:{revision:6,bitget_address:address},configured:true,exchange_configured:true,payout_configured:true,orders:[]})
+  })
+  api.post.mockImplementation(async (url:string)=>{
+    if(url===base+'/preview'){list=[row];return wrap(row)}
+    if(url===base+'/confirm'){row.state='submitting';throw new Error('timeout')}
+    if(url===base+'/lookup'){row.state='completed';return wrap(row)}
+    throw new Error('unexpected request')
+  })
+  const root=mountFunding()
+  await settle()
+  button(root,'Bitget 交易所').click()
+  await settle()
+  button(root,'Bitget 提币').click()
+  await settle()
+  button(root,'查询余额和网络').click()
+  await settle()
+  await enter(root.querySelector('input[inputmode=decimal]')!,'10')
+  button(root,'Bitget 出金预览').click()
+  await settle()
+  const confirm=button(root,'确认提交 Bitget 提币')
+  const panel=confirm.closest('section')!
+  expect(confirm.disabled).toBe(true)
+  await enter(panel.querySelector('input[maxlength="6"]')!,'aaaaaa')
+  expect(confirm.disabled).toBe(true)
+  panel.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  await settle()
+  expect(confirm.disabled).toBe(false)
+  confirm.click();confirm.click()
+  await settle()
+  expect(root.textContent).toContain('提交结果待核对')
+  button(root,'查询 Bitget 提币记录').click()
+  await settle()
+  expect(root.textContent).toContain('Bitget 已转出')
+  expect(api.post.mock.calls.map(c=>c[0])).toEqual([base+'/preview',base+'/confirm',base+'/lookup'])
+  expect(api.post.mock.calls[1]?.[1]).toEqual({id:'example',acknowledged:true,suffix:'aaaaaa'})
+})
+
+it('adds a custom OKX address directly and keeps supplier settings intact',async()=>{
+  const base='/admin/upstream-funding/7/evm'
+  const route={chain:'USDT-Polygon',contract:'0x'+'c'.repeat(40),fee:'0.1'}
+  const row={...route,id:'new',label:'新钱包',asset:'USDT',address:'0x'+'d'.repeat(40)}
+  let added=false
+  api.get.mockImplementation(async (url:string)=>{
+    if(url.endsWith('/balances'))return wrap({supplier:{at:null},okx:{at:null}})
+    if(url===base)return wrap({bindings:added?[row]:[],orders:[]})
+    if(url.startsWith(base+'/networks'))return wrap({networks:[route],available:'42'})
+    return wrap({configured:true,orders:[],settings:{revision:1,address:'0x'+'a'.repeat(40)}})
+  })
+  api.post.mockImplementation(async()=>{added=true;return wrap({})})
+  const root=mountFunding()
+  await settle()
+  button(root,'新增提现地址').click()
+  await settle()
+  const panel=root.querySelector('details')!
+  expect(panel.open).toBe(true)
+  const inputs=panel.querySelectorAll('input')
+  await enter(inputs[0]!,row.label)
+  await enter(inputs[1]!,row.address)
+  inputs[2]!.click()
+  await settle()
+  inputs[3]!.click()
+  await settle()
+  button(panel,'保存所选网络').click()
+  await settle()
+  expect(api.post.mock.calls).toEqual([[base+'/bindings',{label:row.label,address:row.address,asset:row.asset,acknowledged:true,networks:[{chain:row.chain,contract:row.contract}]}]])
+  expect(api.put).not.toHaveBeenCalled()
+  expect(root.querySelector<HTMLSelectElement>('select[aria-label="收款地址"]')?.value).toBe(row.address)
+})
+
+it.each(['okx','bitget','binance'])('opens only the selected Anysh binding on %s without a transfer',async(source)=>{
+  const base='/admin/upstream-funding/7'
+  const book=source==='okx'?base+'/evm':base+'/books/'+source
+  const row={id:'card',asset:'USDC',label:'我的卡台',anysh:true,address:'0x'+'d'.repeat(40),chain:source==='okx'?'USDC-Base':'Base',contract:'0x'+'c'.repeat(40)}
+  const rows=[row,{...row,id:'other',anysh:false,address:'0x'+'e'.repeat(40),label:'其他收款方'}]
+  const route={...row,fee:'0.03',withdraw:true,minimum:'1',maximum:'100',precision:6}
+  api.get.mockImplementation(async(url:string)=>{
+    if(url.endsWith('/balances'))return wrap({supplier:{at:null},okx:{at:null}})
+    if(url.endsWith('/anysh/wallet'))return wrap({balance:'100.90',currency:'USD'})
+    if(url===book)return wrap(source==='okx'?{bindings:rows,orders:[]}:rows)
+    if(url.endsWith('/evm'))return wrap({bindings:[],orders:[]})
+    if(url.endsWith('/binance') || url.endsWith('/payout'))return wrap([])
+    if(url.includes('?asset='))return wrap({asset:'USDC',available:'100',networks:[route],routes:[route]})
+    return wrap({anysh_configured:true,configured:true,payout_configured:true,binance_configured:true,exchange_configured:true,orders:[],settings:{revision:2,bitget_address:'0x'+'a'.repeat(40)}})
+  })
+  const root=mountFunding()
+  await settle()
+  button(root,'Anysh 卡台').click()
+  await settle()
+  const panel = root.querySelector('section[aria-label="Anysh 卡台"]')!
+  expect(panel.textContent).toContain('100.90 USD')
+  expect(button(panel,'币安').getAttribute('aria-pressed')).toBe('true')
+  button(panel,source==='bitget'?'Bitget 交易所':source==='binance'?'币安':'欧易').click()
+  await settle()
+  expect(panel.textContent).not.toContain('其他收款方')
+  button(panel,'使用此地址').click()
+  await settle()
+  await settle()
+  const selected=[...root.querySelectorAll('select')].map(s=>s.value)
+  expect(selected).toContain(row.id)
+  expect(root.textContent).toContain(row.address)
+  expect(api.post).not.toHaveBeenCalled()
+  expect(api.put).not.toHaveBeenCalled()
+})
+
+it('can add an Anysh recipient without connecting the card API',async()=>{
+  const path='/admin/upstream-funding/7/evm'
+  const route={chain:'USDT-Polygon',contract:'0x'+'f'.repeat(40)}
+  api.get.mockImplementation(async(url:string)=>{
+    if(url.endsWith('/balances'))return wrap({supplier:{at:null},okx:{at:null}})
+    if(url===path)return wrap({bindings:[]})
+    if(url.includes('/evm/networks'))return wrap({networks:[route]})
+    return wrap({configured:true,orders:[],settings:{revision:2}})
+  })
+  api.post.mockResolvedValue(wrap({}))
+  const root=mountFunding()
+  await settle()
+  button(root,'Anysh 卡台').click()
+  await settle()
+  button(root,'新增提现地址').click()
+  await settle()
+  button(root,'查询可选网络').click()
+  await settle()
+  const form=button(root,'保存地址').closest('form')!
+  const select=form.querySelector('select')!
+  select.value=route.chain
+  select.dispatchEvent(new Event('change'))
+  const address='0x'+'a'.repeat(40)
+  await enter(form.querySelector('input[placeholder="0x…"]')!,address)
+  form.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  await settle()
+  button(form,'保存地址').click()
+  await settle()
+  expect(api.post.mock.calls).toEqual([[path+'/bindings',{asset:'USDT',label:'Anysh',anysh:true,address,networks:[route],acknowledged:true}]])
+  expect(api.get.mock.calls.some(([path])=>path.includes('/anysh/wallet'))).toBe(false)
+})
+
+it('keeps an unrelated OKX confirmation out of an Anysh handoff',async()=>{
+  const entry={anysh:true,id:'route',label:'Anysh',address:'0x'+'a'.repeat(40),chain:'USDT-Polygon',asset:'USDT'}
+  api.get.mockImplementation(async(url:string)=>{
+    if(url.endsWith('/balances'))return wrap({supplier:{at:null},okx:{at:null}})
+    if(url.endsWith('/evm'))return wrap({bindings:[entry],active:{...entry,id:'earlier',binding_id:entry.id,state:'ready',net:'1',expires:'2030-01-01'}})
+    return wrap({configured:true,orders:[],settings:{revision:1}})
+  })
+  const root=mountFunding()
+  await settle()
+  button(root,'Anysh 卡台').click()
+  await settle()
+  button(root,'使用此地址').click()
+  await settle()
+  expect(root.textContent).toContain('本次 Anysh 入金尚未创建')
+  expect(root.textContent).not.toContain('确认并提交到欧易')
+  button(root,'查看原单').click()
+  await settle()
+  expect(root.textContent).toContain('确认并提交到欧易')
+  expect(api.post).not.toHaveBeenCalled()
+})
+
+it('keeps an Anysh balance match separate from a confirmed credit and only requests a check', async()=>{
+  const row={id:'check1',source:'bitget',label:'Anysh',asset:'USDT',amount:'10',currency:'USD',chain:'Plasma',baseline:'10',balance:'20',change:'10',evidence:'pending',outcome:'checking',started_at:new Date().toISOString(),closed_at:''}
+  api.get.mockImplementation(async(path:string)=>{
+    if(path.endsWith('/anysh/deposits'))return wrap([{...row}])
+    if(path.endsWith('/anysh/wallet'))return wrap({balance:'20',currency:'USD'})
+    return wrap({settings:{revision:2},orders:[],configured:false,anysh_configured:true})
+  })
+  api.post.mockImplementationOnce(async()=>{row.closed_at=row.started_at;row.outcome='likely';row.evidence='matched';return wrap(row)})
+  const root=mountFunding()
+  await settle()
+  button(root,'Anysh 卡台').click()
+  await settle()
+  expect(api.post).not.toHaveBeenCalled()
+  expect(root.querySelector('article')?.textContent).toContain('+10 USD')
+  expect(root.querySelector('article')?.textContent).not.toContain('疑似到账')
+  button(root,'立即核对').click()
+  await settle()
+  expect(api.post.mock.calls).toEqual([[expect.stringMatching(/\/anysh\/deposits\/check1\/check$/),{}]])
+  expect(root.querySelector('article')?.textContent).toContain('疑似到账')
+  expect(root.querySelector('article')?.textContent).not.toContain('立即核对')
 })

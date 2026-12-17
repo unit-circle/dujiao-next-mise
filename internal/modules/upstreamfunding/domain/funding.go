@@ -8,6 +8,8 @@ type FundingPolicy struct {
 	SupplierKeyHash string   `gorm:"uniqueIndex" json:"-"`
 	Secrets         string   `json:"-"`
 	BinanceSecrets  string   `json:"-"`
+	AnyshSecrets    string   `json:"-"`
+	PayoutSecrets   string   `json:"-"`
 	ExchangeSecrets string   `json:"-"`
 	ExchangeAddress string   `json:"exchange_address"`
 	BitgetSecrets   string   `json:"-"`

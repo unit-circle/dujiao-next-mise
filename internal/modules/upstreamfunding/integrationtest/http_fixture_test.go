@@ -74,7 +74,7 @@ func newFundingHTTPFixture(t *testing.T) *fundingHTTPFixture {
 		}
 		return nil, fmt.Errorf("unexpected mock request %s %s", r.Method, r.URL)
 	})
-	require.NoError(t, db.AutoMigrate(&conn.Connection{}, &d.FundingPolicy{}, &d.FundingOrder{}, &d.BitgetWithdrawal{}, &d.EVMBinding{}, &d.BinanceOrder{}))
+	require.NoError(t, db.AutoMigrate(&conn.Connection{}, &d.FundingPolicy{}, &d.FundingOrder{}, &d.BitgetWithdrawal{}, &d.EVMBinding{}, &d.BinanceOrder{}, &d.BitgetPayout{}, &d.AnyshDeposit{}))
 	cfg := &config.Config{}
 	cfg.App.SecretKey = "mock-local-test-key"
 	token, err := crypto.Encrypt(crypto.DeriveKey(cfg.App.SecretKey), "fake-supplier")

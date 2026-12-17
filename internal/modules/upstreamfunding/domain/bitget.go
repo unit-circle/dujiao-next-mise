@@ -18,6 +18,7 @@ type EVMBinding struct {
 	Asset        string    `gorm:"size:24;uniqueIndex:evm_route" json:"asset"`
 	Chain        string    `gorm:"size:96;uniqueIndex:evm_route" json:"chain"`
 	Contract     string    `json:"contract"`
+	Anysh        bool      `gorm:"not null;default:false" json:"anysh,omitempty"`
 	Label        string    `json:"label"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -34,36 +35,37 @@ type EVMNetwork struct {
 // BitgetWithdrawal is a manually confirmed transfer. Empty BindingID indicates legacy Polygon. Its slot is independent
 // of supplier funding and remains occupied while OKX might still settle it.
 type BitgetWithdrawal struct {
-	ToExchange        bool       `json:"to_exchange,omitempty"`
-	BindingID         string     `json:"binding_id,omitempty"`
-	Asset             string     `json:"asset,omitempty"`
-	Contract          string     `json:"contract,omitempty"`
-	ID                string     `gorm:"primaryKey;size:32" json:"id"`
-	ConnectionID      uint       `gorm:"index" json:"connection_id"`
-	Slot              *uint      `gorm:"uniqueIndex" json:"-"`
-	Revision          uint       `json:"-"`
-	State             string     `json:"state"`
-	Net               string     `json:"net"`
-	Fee               string     `json:"fee"`
-	Total             string     `json:"total"`
-	Chain             string     `json:"chain"`
-	Address           string     `json:"address"`
-	ClientID          string     `gorm:"uniqueIndex;size:32" json:"client_id"`
-	WithdrawalID      string     `json:"withdrawal_id,omitempty"`
-	OKXState          string     `json:"okx_state,omitempty"`
-	TxID              string     `json:"tx_id,omitempty"`
-	ReceiptState      string     `json:"receipt_state,omitempty"`
-	ReceivedAmount    string     `json:"received_amount,omitempty"`
-	ReceivedAt        *time.Time `json:"received_at,omitempty"`
-	ReceiptCheckedAt  *time.Time `json:"receipt_checked_at,omitempty"`
-	NextReceiptCheck  *time.Time `gorm:"index" json:"-"`
-	ReceiptLeaseUntil *time.Time `json:"-"`
-	ReceiptAttempt    uint       `gorm:"default:0" json:"-"`
-	ReceiptProof      *string    `gorm:"uniqueIndex;size:100" json:"-"`
-	Issue             string     `json:"issue,omitempty"`
-	Expires           time.Time  `json:"expires"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	Deposit           *AnyshDeposit `gorm:"-" json:"-"`
+	ToExchange        bool          `json:"to_exchange,omitempty"`
+	BindingID         string        `json:"binding_id,omitempty"`
+	Asset             string        `json:"asset,omitempty"`
+	Contract          string        `json:"contract,omitempty"`
+	ID                string        `gorm:"primaryKey;size:32" json:"id"`
+	ConnectionID      uint          `gorm:"index" json:"connection_id"`
+	Slot              *uint         `gorm:"uniqueIndex" json:"-"`
+	Revision          uint          `json:"-"`
+	State             string        `json:"state"`
+	Net               string        `json:"net"`
+	Fee               string        `json:"fee"`
+	Total             string        `json:"total"`
+	Chain             string        `json:"chain"`
+	Address           string        `json:"address"`
+	ClientID          string        `gorm:"uniqueIndex;size:32" json:"client_id"`
+	WithdrawalID      string        `json:"withdrawal_id,omitempty"`
+	OKXState          string        `json:"okx_state,omitempty"`
+	TxID              string        `json:"tx_id,omitempty"`
+	ReceiptState      string        `json:"receipt_state,omitempty"`
+	ReceivedAmount    string        `json:"received_amount,omitempty"`
+	ReceivedAt        *time.Time    `json:"received_at,omitempty"`
+	ReceiptCheckedAt  *time.Time    `json:"receipt_checked_at,omitempty"`
+	NextReceiptCheck  *time.Time    `gorm:"index" json:"-"`
+	ReceiptLeaseUntil *time.Time    `json:"-"`
+	ReceiptAttempt    uint          `gorm:"default:0" json:"-"`
+	ReceiptProof      *string       `gorm:"uniqueIndex;size:100" json:"-"`
+	Issue             string        `json:"issue,omitempty"`
+	Expires           time.Time     `json:"expires"`
+	CreatedAt         time.Time     `json:"created_at"`
+	UpdatedAt         time.Time     `json:"updated_at"`
 }
 
 // Older direct Wallet orders predate the asset and contract columns.

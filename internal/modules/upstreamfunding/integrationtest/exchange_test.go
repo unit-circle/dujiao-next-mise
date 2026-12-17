@@ -92,8 +92,9 @@ func TestExchangeSeparatePreviewAndDeposit(t *testing.T) {
 	require.Contains(t, string(call("POST", "/exchange/preview", preview)), `"preview_only":true`)
 	const another = "0xdddddddddddddddddddddddddddddddddddddddd"
 	var entry d.EVMBinding
-	require.NoError(t, json.Unmarshal(call("POST", "/books/bitget", map[string]any{"label": "备注", "asset": "USDT", "chain": "Plasma", "contract": ct, "address": another, "acknowledged": true}), &entry))
+	require.NoError(t, json.Unmarshal(call("POST", "/books/bitget", map[string]any{"anysh": true, "label": "备注", "asset": "USDT", "chain": "Plasma", "contract": ct, "address": another, "acknowledged": true}), &entry))
 	require.Equal(t, "备注", entry.Label)
+	require.True(t, entry.Anysh)
 	preview["binding"] = entry.ID
 	require.NotZero(t, f.request(t, "POST", "/exchange/preview", preview).Code)
 	preview["address"] = another
@@ -105,6 +106,18 @@ func TestExchangeSeparatePreviewAndDeposit(t *testing.T) {
 	require.NotZero(t, f.request(t, "POST", "/exchange/preview", preview).Code)
 	require.Zero(t, sends)
 	bind := map[string]any{"asset": "USDT", "label": "exchange", "address": dest, "acknowledged": true, "networks": []any{map[string]string{"chain": "USDT-Plasma", "contract": ct}}}
+	bind["anysh"] = true
+	require.NotZero(t, f.request(t, "POST", "/evm/bindings", bind).Code)
+	bind["address"] = another
+	call("POST", "/evm/bindings", bind)
+	var tagged struct{ Bindings []d.EVMBinding }
+	require.NoError(t, json.Unmarshal(call("GET", "/evm", nil), &tagged))
+	require.Len(t, tagged.Bindings, 1)
+	require.True(t, tagged.Bindings[0].Anysh)
+	require.Zero(t, sends)
+	call("DELETE", "/evm/bindings/"+tagged.Bindings[0].ID, nil)
+	delete(bind, "anysh")
+	bind["address"] = dest
 	call("POST", "/evm/bindings", bind)
 	var view struct{ Bindings []d.EVMBinding }
 	require.NoError(t, json.Unmarshal(call("GET", "/evm", nil), &view))

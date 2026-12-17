@@ -5,6 +5,7 @@ import (
 	"github.com/dujiao-next/internal/logger"
 	fundingapp "github.com/dujiao-next/internal/modules/upstreamfunding/application"
 	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
+	gw "github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/gateway"
 	"time"
 )
 
@@ -25,7 +26,11 @@ func (w *Worker) Start(ctx context.Context) error {
 	}()
 	binanceDone := make(chan struct{})
 	go func() { defer close(binanceDone); w.runWalletReceipts(walletCtx, w.checkBinanceBatch) }()
-	defer func() { stopWallet(); <-walletDone; <-binanceDone }()
+	payoutDone := make(chan struct{})
+	go func() { defer close(payoutDone); w.runWalletReceipts(walletCtx, w.checkPayoutBatch) }()
+	depositsDone := make(chan struct{})
+	go func() { defer close(depositsDone); w.runWalletReceipts(walletCtx, w.checkDepositBatch) }()
+	defer func() { stopWallet(); <-walletDone; <-binanceDone; <-payoutDone; <-depositsDone }()
 	timer := time.NewTicker(30 * time.Second)
 	defer timer.Stop()
 	for {
@@ -151,5 +156,60 @@ func (w *Worker) checkBinanceBatch(ctx context.Context) {
 			}
 		}
 		logger.Warnw("binance_receipt_check_failed", "connection_id", row.ConnectionID)
+	}
+}
+
+func (w *Worker) checkPayoutBatch(ctx context.Context) {
+	rows, err := w.Service.db.DuePayouts()
+	if err != nil {
+		logger.Warnw("bitget_payout_queue_failed")
+		return
+	}
+	for _, o := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		p, e := w.Service.db.FundingPolicy(o.ConnectionID)
+		if e == nil {
+			read, cancel := context.WithTimeout(ctx, 15*time.Second)
+			api, err := w.Service.payoutClient(p)
+			e = err
+			if err == nil {
+				svc := fundingapp.PayoutService{DB: w.Service.db, API: api}
+				_, e = svc.Check(read, o)
+			}
+			cancel()
+		}
+		if e != nil {
+			logger.Warnw("bitget_payout_lookup_failed", "connection_id", o.ConnectionID)
+		}
+	}
+}
+
+func (s *Service) checkDeposit(ctx context.Context, p d.FundingPolicy, v d.AnyshDeposit) error {
+	read, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	reader := gw.NewBitgetReader(s.client, gw.BitgetCredentials{})
+	monitor := fundingapp.DepositMonitor{DB: s.db, Balance: s.sampler(p), Evidence: reader.DepositEvidence}
+	return monitor.Check(read, v)
+}
+
+func (w *Worker) checkDepositBatch(ctx context.Context) {
+	rows, err := w.Service.db.DueAnysh(time.Now().UTC())
+	if err != nil {
+		logger.Warnw("anysh_queue_failed")
+		return
+	}
+	for _, v := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		p, e := w.Service.db.FundingPolicy(v.ConnectionID)
+		if e == nil {
+			e = w.Service.checkDeposit(ctx, p, v)
+		}
+		if e != nil {
+			logger.Warnw("anysh_check_failed", "connection_id", v.ConnectionID)
+		}
 	}
 }

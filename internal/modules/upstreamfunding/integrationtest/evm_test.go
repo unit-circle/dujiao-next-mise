@@ -12,6 +12,11 @@ import (
 )
 
 func TestEVMWithdrawalFlow(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { testEVMWithdrawalFlow(t, false) })
+	t.Run("anysh", func(t *testing.T) { testEVMWithdrawalFlow(t, true) })
+}
+
+func testEVMWithdrawalFlow(t *testing.T, tagged bool) {
 	f := newFundingHTTPFixture(t)
 	f.configure(t, false)
 	const addr = "0x2222222222222222222222222222222222222222"
@@ -79,7 +84,7 @@ func TestEVMWithdrawalFlow(t *testing.T) {
 		require.Equal(t, asset+"-Arbitrum One", nets.Networks[0].Chain)
 		require.Equal(t, asset+"-Base", nets.Networks[1].Chain)
 		require.LessOrEqual(t, len(nets.Networks), 3)
-		binding := map[string]any{"label": "Wallet", "address": addr, "asset": asset, "networks": nets.Networks[:2]}
+		binding := map[string]any{"anysh": tagged, "label": "Wallet", "address": addr, "asset": asset, "networks": nets.Networks[:2]}
 		request("POST", "/bindings", binding, false)
 		binding["acknowledged"] = true
 		binding["address"] = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAEd"
@@ -139,6 +144,19 @@ func TestEVMWithdrawalFlow(t *testing.T) {
 	act("lookup", false)
 	broken = false
 	require.Equal(t, "exchange_only", act("lookup", true).ReceiptState)
+	history, e := f.store.AnyshHistory(f.id)
+	require.NoError(t, e)
+	if tagged {
+		require.Len(t, history, 1)
+		require.Equal(t, "okx", history[0].Source)
+		state, _, net, e := f.store.AnyshTransfer(history[0])
+		require.NoError(t, e)
+		require.Equal(t, "completed", state)
+		require.Equal(t, row.Net, net)
+		require.Empty(t, history[0].Baseline)
+	} else {
+		require.Empty(t, history)
+	}
 	due, err := f.store.DueBitgetChecks(time.Now().Add(time.Hour), 10)
 	require.NoError(t, err)
 	require.Empty(t, due)

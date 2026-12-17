@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,11 @@ import (
 )
 
 func TestBinanceIndependentManualWithdrawal(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { testBinanceIndependentManualWithdrawal(t, false) })
+	t.Run("anysh", func(t *testing.T) { testBinanceIndependentManualWithdrawal(t, true) })
+}
+
+func testBinanceIndependentManualWithdrawal(t *testing.T, tagged bool) {
 	f := newFundingHTTPFixture(t)
 	const addr = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const ct = "0xcccccccccccccccccccccccccccccccccccccccc"
@@ -23,8 +29,15 @@ func TestBinanceIndependentManualWithdrawal(t *testing.T) {
 	white, permit, timeout := false, true, false
 	var posted string
 	rejected := false
+	network, txhash := "MATIC", "mocktx"
+	if tagged {
+		network, txhash = "BSC", "0x"+strings.Repeat("b", 64)
+	}
 	sends := 0
 	http.DefaultTransport = fundingMockTransport(func(r *http.Request) (*http.Response, error) {
+		if tagged && r.URL.Host == "bsc-dataseed.bnbchain.org" {
+			return mockFinalizedToken(t, r, addr, ct, "0x38", 18, 9900000000000000000)
+		}
 		require.Equal(t, "api.binance.com", r.URL.Host)
 		require.Equal(t, "mock-binance", r.Header.Get("X-MBX-APIKEY"))
 		require.Empty(t, r.Header.Get("OK-ACCESS-KEY"))
@@ -43,10 +56,10 @@ func TestBinanceIndependentManualWithdrawal(t *testing.T) {
 		case "/sapi/v1/localentity/questionnaire-requirements":
 			return replyJSON(map[string]string{"questionnaireCountryCode": travel})
 		case "/sapi/v1/capital/withdraw/address/list":
-			return replyJSON([]any{map[string]any{"coin": "USDT", "network": "MATIC", "address": addr, "whiteStatus": white}})
+			return replyJSON([]any{map[string]any{"coin": "USDT", "network": network, "address": addr, "whiteStatus": white}})
 		case "/sapi/v1/capital/config/getall":
 			return replyJSON([]any{map[string]any{"coin": "USDT", "free": "100", "withdrawAllEnable": true, "networkList": []any{map[string]any{
-				"coin": "USDT", "network": "MATIC", "withdrawEnable": true, "withdrawTag": false, "withdrawFee": fee, "withdrawMin": "1", "withdrawMax": "200", "withdrawIntegerMultiple": "0.01", "contractAddress": ct}}}})
+				"coin": "USDT", "network": network, "withdrawEnable": true, "withdrawTag": false, "withdrawFee": fee, "withdrawMin": "1", "withdrawMax": "200", "withdrawIntegerMultiple": "0.01", "contractAddress": ct}}}})
 		case "/sapi/v1/capital/withdraw/apply":
 			sends++
 			require.Equal(t, "POST", r.Method)
@@ -54,7 +67,7 @@ func TestBinanceIndependentManualWithdrawal(t *testing.T) {
 			require.Equal(t, "0", r.Form.Get("walletType"))
 			require.Equal(t, "10", r.Form.Get("amount"))
 			require.Equal(t, addr, r.Form.Get("address"))
-			require.Equal(t, "MATIC", r.Form.Get("network"))
+			require.Equal(t, network, r.Form.Get("network"))
 			posted = r.Form.Get("withdrawOrderId")
 			if rejected {
 				res, e := replyJSON(map[string]any{"code": -4026, "msg": "untrusted text"})
@@ -70,7 +83,7 @@ func TestBinanceIndependentManualWithdrawal(t *testing.T) {
 			if timeout {
 				return replyJSON([]any{})
 			}
-			return replyJSON([]any{map[string]any{"id": "remote", "withdrawOrderId": posted, "address": addr, "network": "MATIC", "coin": "USDT", "amount": "9.90", "transactionFee": "0.10", "txId": "mocktx", "status": 6}})
+			return replyJSON([]any{map[string]any{"id": "remote", "withdrawOrderId": posted, "address": addr, "network": network, "coin": "USDT", "amount": "9.90", "transactionFee": "0.10", "txId": txhash, "status": 6}})
 		}
 		t.Fatalf("unexpected route %s", r.URL.Path)
 		return nil, nil
@@ -90,7 +103,7 @@ func TestBinanceIndependentManualWithdrawal(t *testing.T) {
 	require.NotContains(t, p.BinanceSecrets, "mock-")
 	require.NotContains(t, string(call("GET", "", nil)), p.BinanceSecrets)
 	call("GET", "/books/binance/networks?asset=USDT", nil)
-	book := map[string]any{"address": addr, "label": "日常钱包", "chain": "MATIC", "asset": "USDT", "contract": ct, "acknowledged": true}
+	book := map[string]any{"anysh": tagged, "address": addr, "label": "日常钱包", "chain": network, "asset": "USDT", "contract": ct, "acknowledged": true}
 	fail("/books/binance", book)
 	white = true
 	var entry d.EVMBinding
@@ -155,9 +168,30 @@ func TestBinanceIndependentManualWithdrawal(t *testing.T) {
 		require.Contains(t, checked, `"receipt_state":"exchange_only"`)
 		require.Contains(t, checked, `"actual_fee":"0.1"`)
 		require.Contains(t, checked, `"net":"9.9"`)
+		if tagged && !lost {
+			proof := string(call("POST", "/anysh/deposits/"+row.ID+"/check", nil))
+			require.Contains(t, proof, `"evidence":"matched"`)
+			require.Contains(t, proof, `"outcome":"noBaseline"`)
+			require.Contains(t, proof, `"amount":"9.9"`)
+		}
 		due, err = f.store.DueBinanceChecks(time.Now().UTC().Add(time.Hour))
 		require.NoError(t, err)
 		require.Empty(t, due)
+	}
+	history, e := f.store.AnyshHistory(f.id)
+	require.NoError(t, e)
+	if tagged {
+		require.Len(t, history, 2)
+		for _, v := range history {
+			require.Equal(t, "binance", v.Source)
+			state, _, net, e := f.store.AnyshTransfer(v)
+			require.NoError(t, e)
+			require.Equal(t, "completed", state)
+			require.Equal(t, "9.9", net)
+			require.False(t, v.Overlap)
+		}
+	} else {
+		require.Empty(t, history)
 	}
 	rejected = true
 	confirm = start()

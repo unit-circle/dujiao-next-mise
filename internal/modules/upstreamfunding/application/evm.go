@@ -50,6 +50,7 @@ func (s *EVMService) isSupplier(addr string) bool {
 }
 
 type EVMService struct {
+	Sample   BalanceSampler
 	store    EVMStore
 	exchange EVMExchange
 	policy   d.FundingPolicy
@@ -109,10 +110,10 @@ func ValidEVMAddress(address string) bool {
 	return true
 }
 
-func (s *EVMService) Bind(ctx context.Context, label, address, asset string, selections []d.EVMNetwork, ack bool) error {
+func (s *EVMService) Bind(ctx context.Context, label, address, asset string, selections []d.EVMNetwork, ack, anysh bool) error {
 	label = strings.TrimSpace(label)
 	address = strings.TrimSpace(address)
-	if !ack || s.isSupplier(address) || !s.exchange.WithdrawalsEnabled() || !ValidEVMAddress(address) || len(selections) == 0 || len(selections) > 64 ||
+	if !ack || (anysh && (strings.EqualFold(address, s.policy.ExchangeAddress) || strings.EqualFold(address, s.policy.BitgetAddress))) || s.isSupplier(address) || !s.exchange.WithdrawalsEnabled() || !ValidEVMAddress(address) || len(selections) == 0 || len(selections) > 64 ||
 		label == "" || utf8.RuneCountInString(label) > 48 || strings.IndexFunc(label, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
 		return errors.New("evm_binding")
 	}
@@ -132,7 +133,7 @@ func (s *EVMService) Bind(ctx context.Context, label, address, asset string, sel
 			return errors.New("evm_binding")
 		}
 		delete(allowed, sel.Chain)
-		rows = append(rows, d.EVMBinding{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), Label: label, Address: address, Asset: asset, Chain: sel.Chain, Contract: contract, Account: s.exchange.AccountFingerprint(), ConnectionID: s.policy.ConnectionID})
+		rows = append(rows, d.EVMBinding{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), Label: label, Anysh: anysh, Address: address, Asset: asset, Chain: sel.Chain, Contract: contract, Account: s.exchange.AccountFingerprint(), ConnectionID: s.policy.ConnectionID})
 	}
 	return s.store.SaveEVMBindings(rows)
 }
@@ -181,7 +182,7 @@ func (s *EVMService) quote(ctx context.Context, id, amount string) (d.BitgetWith
 				return row, err
 			}
 		}
-		return d.BitgetWithdrawal{ToExchange: toExchange, BindingID: id, ConnectionID: dest.ConnectionID, Slot: &dest.ConnectionID, Revision: s.policy.Revision,
+		return d.BitgetWithdrawal{Deposit: dest.Deposit("okx", net.String()), ToExchange: toExchange, BindingID: id, ConnectionID: dest.ConnectionID, Slot: &dest.ConnectionID, Revision: s.policy.Revision,
 			Asset: dest.Asset, Chain: dest.Chain, Contract: dest.Contract, Address: dest.Address, Net: net.String(), Fee: fee.String(), Total: total.String()}, nil
 	}
 	return row, errors.New("evm_network")
@@ -237,6 +238,7 @@ func (s *EVMService) Command(ctx context.Context, action, key, id, amount string
 		if latest.ToExchange != row.ToExchange || latest.Address != row.Address || latest.Chain != row.Chain || latest.Asset != row.Asset || latest.Contract != row.Contract || latest.Net != row.Net || latest.Fee != row.Fee || latest.Total != row.Total {
 			return s.wallet.moveBitget(row, "blocked", "quote_changed")
 		}
+		row.Deposit = s.Sample.capture(ctx, latest.Deposit, row.ID)
 		if err = s.store.ClaimEVM(row, s.exchange.AccountFingerprint()); err != nil {
 			return empty, err
 		}

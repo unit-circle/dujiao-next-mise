@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '@/api/client'
 import TransferFeedback from './TransferFeedback.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-const props = defineProps<{ exchangeOnly?:boolean; exchangeConfigured?:boolean; walletConfigured?:boolean; wallet?:string; exchange?:string; base: string; configured: boolean; formatIssue: (value: string) => string }>()
-const emit = defineEmits<{ balanceChange: []; openBook: [] }>()
+const props = defineProps<{ initial?:Binding; exchangeOnly?:boolean; exchangeConfigured?:boolean; walletConfigured?:boolean; wallet?:string; exchange?:string; base: string; configured: boolean; formatIssue: (value: string) => string }>()
+const emit = defineEmits<{ leave:[]; balanceChange: []; openBook: [] }>()
 const { t } = useI18n()
 const tr = (key: string) => t('funding.' + key)
 interface Network {
   chain: string; contract: string; minimum: string; maximum: string; precision: number; fee: string
 }
 interface Binding {
+  anysh?:boolean;
   id: string; label: string; address: string; asset: string; chain: string; contract: string
 }
 interface Order {
@@ -25,7 +26,7 @@ const states: Record<string,string> = {
   ready: 'bitgetReady', sent: 'bitgetSent', completed: 'okxTransferred', expired: 'bitgetExpired',
   cancelled: 'evmCancelled', blocked: 'evmBlocked', failed: 'evmFailed',
 }
-const symbol = ref('USDT')
+const symbol = ref(props.initial?.asset || 'USDT')
 const asset = computed(() => symbol.value.trim().toUpperCase())
 const busy = ref(false)
 const loaded = ref(false)
@@ -33,15 +34,20 @@ const bindings = ref<Binding[]>([])
 const networks = ref<Network[]>([])
 const exchangeChains = ref<string[]>([])
 const permitted = (addr:string, chain:string) => !props.exchange || addr.toLowerCase() !== props.exchange.toLowerCase() || exchangeChains.value.includes(chain)
-const candidateNetworks = computed(() => networks.value.filter(n => permitted(address.value.trim(),n.chain)))
+const candidateNetworks = computed(() => networks.value.filter(n => permitted(address.value.trim(),n.chain) &&
+  !bindings.value.some(b=>b.address.toLowerCase()===address.value.trim().toLowerCase() && b.asset===asset.value && b.chain===n.chain)))
 const available = ref('')
 const queried = ref(false)
 const orders = ref<Order[]>([])
 const otherActive = ref(false)
 const bookActive = ref(false)
+const freshPreview = ref("")
 const active = ref<Order|null>(null)
+const priorOrder = computed(() => !!props.initial && !!active.value && active.value.id !== freshPreview.value)
+
 const message = ref('')
 const loadError = ref('')
+const adding = ref(false)
 const label = ref('')
 const address = ref('')
 const acknowledged = ref(false)
@@ -58,11 +64,24 @@ const recipients = computed(() => [...new Map(saved.value.map(b => [b.address, b
 const routes = computed(() => saved.value.filter(b => b.address === recipient.value))
 const current = computed(() => routes.value.find(b => b.id === binding.value))
 const details = computed(() => networks.value.find(n => permitted(recipient.value,n.chain) && n.chain === current.value?.chain && n.contract === current.value?.contract))
+const selectSaved = async (entry:Binding) => {
+  if (busy.value) return
+  adding.value=false
+  symbol.value=entry.asset
+  await nextTick()
+  recipient.value=entry.address
+  await query()
+  binding.value=''
+  if (networks.value.some(n=>n.chain===entry.chain && n.contract===entry.contract) && permitted(entry.address,entry.chain)) {
+    binding.value=entry.id
+    if(bookPanel.value)bookPanel.value.open=false
+  } else message.value ||= tr('routeChanged')
+}
 const canAdd = computed(() => label.value.trim() && /^0x[\da-f]{40}$/i.test(address.value.trim()) &&
   selected.value.some(c => candidateNetworks.value.some(n => n.chain === c)) && acknowledged.value && !busy.value && loaded.value)
 const canPreview = computed(() => loaded.value && props.configured && !busy.value && !otherActive.value && !bookActive.value &&
   !active.value && details.value && !!amount.value.trim())
-const canConfirm = computed(() => loaded.value && props.configured && !busy.value && active.value?.state === 'ready' &&
+const canConfirm = computed(() => !priorOrder.value && loaded.value && props.configured && !busy.value && active.value?.state === 'ready' &&
   bindings.value.some(b => b.id === active.value?.binding_id && b.asset === active.value.asset &&
     b.address === active.value.address && b.chain === active.value.chain && b.contract === active.value.contract))
 const history = computed(() => orders.value.filter(o => o.id !== active.value?.id && (!props.exchangeOnly || o.to_exchange)))
@@ -99,9 +118,29 @@ function openBook() {
   if (!bookPanel.value) return
   bookPanel.value.open = true
 }
-defineExpose({ refreshView, openBook })
+async function newAddress() {
+  if (busy.value || props.exchangeOnly) return
+  adding.value=true
+  resetSelection()
+  address.value=label.value=recipient.value=removing.value=''
+  await nextTick()
+  openBook()
+  if(props.configured) await query()
+}
+function leaveAdd(){
+  if (busy.value || !adding.value) return
+  adding.value=false
+  address.value=label.value=''
+  resetSelection()
+}
+defineExpose({ refreshView, openBook, newAddress, leaveAdd })
 async function initialize() {
   await load()
+  if(!props.exchangeOnly && props.initial && !active.value && !adding.value) {
+    const entry = saved.value.find(r=>r.id===props.initial?.id && r.anysh)
+    if(!entry){ message.value=tr('routeChanged');return }
+    await selectSaved(entry)
+  }
   if (props.exchangeOnly && exchangeReady.value && props.exchange && props.configured && !active.value && !bookActive.value) {
     await preset(props.exchange,tr('exchange'))
   }
@@ -135,7 +174,8 @@ function preferred(addr:string) {
   return ''
 }
 function chooseRoute() {
-  binding.value = routes.value.find(b => b.chain === preferred(recipient.value) && permitted(recipient.value,b.chain) && networks.value.some(n => n.chain === b.chain && n.contract === b.contract))?.id || ''
+  const valid = routes.value.filter(b => permitted(recipient.value,b.chain) && networks.value.some(n => n.chain === b.chain && n.contract === b.contract))
+  binding.value = valid.find(b => b.chain === preferred(recipient.value))?.id || (valid.length===1 ? valid[0]!.id : '')
   amount.value = ''
 }
 watch(recipient, chooseRoute)
@@ -194,6 +234,7 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
         acknowledged: acknowledged.value,
       })
       recipient.value = address.value.trim().toLowerCase()
+      adding.value=false
       if (!props.exchangeOnly) address.value = label.value = ''
       resetSelection()
       message.value = tr('evmSaved')
@@ -205,7 +246,8 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
       const body = action === 'preview'
         ? {id: crypto.randomUUID(), binding: binding.value, amount: amount.value.trim(), ...(props.exchangeOnly ? {exchangeOnly:true} : {})}
         : {id: historical?.id || active.value!.id}
-      await api.post(props.base + '/' + action, body)
+      const result = await api.post(props.base + '/' + action, body)
+      if(action==='preview') freshPreview.value=result?.data?.data?.id || ''
       if (action === 'confirm') {
         available.value = ''
         queried.value = false
@@ -237,7 +279,11 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
     <p v-if="otherActive" role="status">{{ tr('evmOther') }}</p>
     <Button v-if="bookActive" variant="outline" @click="emit('openBook')">{{ tr('openBookOrder') }}</Button>
     <p v-if="exchangeOnly && !exchangeReady" role="status">{{ tr('needExchange') }}</p>
-    <div v-if="active" class="space-y-3 rounded-lg border p-4" aria-live="polite">
+    <div v-if="priorOrder" role="alert" class="flex flex-wrap items-center gap-3 rounded-lg border p-3">
+          {{ tr('priorOrder') }}
+          <Button variant="outline" :disabled="busy" @click="emit('leave')">{{ tr('reviewPrior') }}</Button>
+        </div>
+        <div v-else-if="active && !adding" class="space-y-3 rounded-lg border p-4" aria-live="polite">
       <strong>{{ tr(states[active.state] || active.state) }} · {{ active.chain }}</strong>
       <p class="break-all">{{ tr('evmAddress') }} · <code>{{ active.address }}</code></p>
       <p v-if="active.contract" class="break-all text-muted-foreground">{{ tr('evmContract') }} · {{ active.contract }}</p>
@@ -259,7 +305,7 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
         <Button v-else variant="outline" :disabled="busy || !loaded" @click="act('lookup')">{{ tr('lookup') }}</Button>
       </div>
     </div>
-    <template v-if="!active && !bookActive && configured && (!exchangeOnly || exchangeReady)">
+    <template v-if="(!active || adding) && !bookActive && configured && (!exchangeOnly || exchangeReady)">
       <p v-if="exchangeOnly" class="break-all">{{ tr('receiptSaved') }} · <code>{{ exchange }}</code></p>
       <form class="flex flex-wrap items-end gap-3" @submit.prevent="exchangeOnly && exchange ? preset(exchange,tr('exchange')) : query()">
         <label>{{ tr('evmAsset') }}
@@ -270,23 +316,27 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
         <span v-if="available" class="py-2 tabular-nums">{{ tr('evmAvailable') }} {{ available }} {{ asset }}</span>
       </form>
       <p v-if="queried && !networks.length" role="status">{{ tr('evmEmpty') }}</p>
-      <div v-if="!exchangeOnly && (wallet || exchange)" class="flex flex-wrap gap-2">
+      <details v-if="!adding && !exchangeOnly && (wallet || exchange)" class="text-muted-foreground">
+        <summary class="cursor-pointer">{{ tr('presetAddresses') }}</summary>
+        <div class="mt-2 flex flex-wrap gap-2">
         <Button v-if="wallet" variant="outline" :disabled="busy" @click="preset(wallet,'Bitget Wallet')">Bitget Wallet · Polygon</Button>
         <Button v-if="exchange" variant="outline" :disabled="busy" @click="preset(exchange,tr('exchange'))">{{ tr('exchange') }} · Plasma</Button>
-      </div>
-      <form v-if="saved.length" class="grid gap-3 md:grid-cols-2" @submit.prevent="act('preview')">
+        </div>
+      </details>
+      <form v-if="!adding && saved.length" class="grid gap-3 md:grid-cols-2" @submit.prevent="act('preview')">
         <label v-if="!exchangeOnly" class="min-w-0">{{ tr('evmAddress') }}
           <select v-model="recipient" :aria-label="tr('evmAddress')" class="mt-1 h-10 w-full rounded-md border bg-background px-2" :disabled="busy" required>
             <option disabled value="">{{ tr('evmChoose') }}</option>
-            <option v-for="b in recipients" :key="b.id" :value="b.address">{{ b.label }} · {{ b.address }}</option>
+            <option v-for="b in recipients" :key="b.id" :value="b.address">{{ b.anysh ? 'Anysh / ' : '' }}{{ b.label }} · {{ b.address }}</option>
           </select>
         </label>
-        <label :class="{'md:col-span-2':exchangeOnly}">{{ tr('evmNetwork') }}
+        <label class="min-w-0" :class="{'md:col-span-2':exchangeOnly}">{{ tr('evmNetwork') }}
           <select v-model="binding" class="mt-1 h-10 w-full rounded-md border bg-background px-2" :disabled="busy || !recipient || !queried" required>
             <option disabled value="">{{ tr(queried ? 'evmChoose' : 'evmFetch') }}</option>
             <option v-for="b in routes" :key="b.id" :value="b.id" :disabled="!permitted(b.address,b.chain) || !networks.some(n => n.chain === b.chain && n.contract === b.contract)">{{ b.chain }}</option>
           </select>
         </label>
+        <code v-if="recipient && !exchangeOnly" class="break-all text-xs md:col-span-2">{{ recipient }}</code>
         <template v-if="details">
           <label>{{ tr('bitgetNet') }} ({{ asset }})<Input v-model="amount" inputmode="decimal" class="mt-1" :disabled="busy" required /></label>
           <div class="self-end">
@@ -296,23 +346,27 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
           <Button class="justify-self-start" type="submit" :disabled="!canPreview">{{ tr('bitgetPreview') }}</Button>
         </template>
       </form>
-      <details ref="bookPanel" class="rounded-lg border p-4" :open="exchangeOnly ? !saved.length : !saved.length || !!address">
-        <summary class="cursor-pointer font-medium">{{ tr('savedBook') }} · {{ asset }} ({{ saved.length }})</summary>
+      <details ref="bookPanel" class="min-w-0 rounded-lg border p-3 sm:p-4" :open="exchangeOnly ? !saved.length : adding || !saved.length || !!address">
+        <summary class="cursor-pointer font-medium">{{ adding ? tr('newAddr') : tr('savedBook') }} · {{ asset }} {{ adding ? '' : '('+saved.length+')' }}</summary>
+        <template v-if="!adding">
         <div v-for="b in saved" :key="b.id" class="flex flex-wrap items-center justify-between gap-2 border-b py-3">
-          <div class="min-w-0 break-all">{{ b.label }} · {{ b.chain }}<br><code>{{ b.address }}</code></div>
+          <div class="min-w-0 break-all">{{ b.anysh ? 'Anysh / ' : '' }}{{ b.label }} · {{ b.chain }}<br><code>{{ b.address }}</code></div>
+          <Button v-if="!exchangeOnly && removing !== b.id" class="ml-auto" size="sm" variant="outline" :disabled="busy" @click="selectSaved(b)">{{ tr('useAddress') }}</Button>
           <Button v-if="removing !== b.id" variant="outline" size="sm" :disabled="busy" @click="removing=b.id">{{ tr('evmRemove') }}</Button>
           <div v-else class="flex gap-2">
             <Button variant="outline" size="sm" :disabled="busy" @click="removing=''">{{ tr('evmKeep') }}</Button>
             <Button variant="destructive" size="sm" :disabled="busy" @click="act('remove')">{{ tr('evmRemoveConfirm') }}</Button>
           </div>
         </div>
+        </template>
         <form class="mt-3 space-y-3" @submit.prevent="act('bindings')">
+          <h4 v-if="!adding" class="font-medium">{{ tr(exchangeOnly ? 'loadRoutes' : 'newAddr') }}</h4>
           <div class="grid gap-3 md:grid-cols-3">
             <label>{{ tr('evmLabel') }}<Input v-model="label" maxlength="48" autocomplete="off" :disabled="busy" required /></label>
             <label class="md:col-span-2">{{ tr('evmAddress') }}<Input v-model="address" :readonly="exchangeOnly" placeholder="0x…" autocomplete="off" spellcheck="false" :disabled="busy" required /></label>
           </div>
           <p class="text-muted-foreground">{{ tr('evmHint') }}</p>
-          <div class="grid gap-2 lg:grid-cols-2">
+          <div class="grid max-h-72 gap-2 overflow-y-auto lg:grid-cols-2">
             <p v-if="queried && !candidateNetworks.length">{{ tr('noRoutes') }}</p>
             <label v-for="n in candidateNetworks" :key="n.chain" class="flex items-start gap-2 rounded-md border p-3">
               <input v-model="selected" class="mt-1" type="checkbox" :value="n.chain" :disabled="busy" />
@@ -323,6 +377,7 @@ async function act(action: 'bindings'|'remove'|'preview'|'confirm'|'lookup'|'can
           </div>
           <label class="flex items-start gap-2"><input v-model="acknowledged" type="checkbox" :disabled="busy || !selected.length" class="mt-1" />{{ tr('evmAck') }}</label>
           <Button type="submit" variant="outline" :disabled="!canAdd">{{ tr('evmBind') }}</Button>
+          <Button v-if="adding" type="button" class="ml-2" variant="ghost" :disabled="busy" @click="leaveAdd">{{ tr('close') }}</Button>
         </form>
       </details>
     </template>

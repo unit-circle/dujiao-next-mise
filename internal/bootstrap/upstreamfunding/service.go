@@ -549,3 +549,17 @@ func (s *Service) tick(ctx context.Context, p d.FundingPolicy) error {
 	_, e = s.start(ctx, p, g, target.Sub(available), true, strings.ReplaceAll(uuid.NewString(), "-", ""))
 	return e
 }
+
+var payoutRead = errors.New("payout_read")
+
+func (s *Service) payoutClient(p d.FundingPolicy) (*gw.PayoutClient, error) {
+	if p.PayoutSecrets == "" {
+		return nil, payoutRead
+	}
+	raw, err := s.c.SiteConnectionService.DecryptSecret(p.PayoutSecrets)
+	var k gw.Credentials
+	if err != nil || json.Unmarshal([]byte(raw), &k) != nil || k.Key == "" || k.Secret == "" || k.Passphrase == "" {
+		return nil, payoutRead
+	}
+	return gw.NewPayoutClient(s.client, k), nil
+}

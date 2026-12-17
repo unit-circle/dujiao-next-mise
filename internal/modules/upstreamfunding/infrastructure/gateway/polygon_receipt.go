@@ -30,12 +30,12 @@ type rpcReceipt struct {
 
 type rpcBlock struct{ Hash, Number, Timestamp string }
 
-func (r *BitgetReader) polygonCall(ctx context.Context, method string, params []any, out any) error {
+func (r *BitgetReader) rpcCall(ctx context.Context, endpoint, method string, params []any, out any) error {
 	payload, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, polygonRPC, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -65,16 +65,48 @@ func hexQuantity(s string) (uint64, bool) {
 }
 
 func (r *BitgetReader) polygonReceipt(ctx context.Context, hash, address string) (*d.WalletTransaction, error) {
+	return r.tokenReceipt(ctx, hash, address, polygonRPC, "0x89", d.PolygonUSDT, 6)
+}
+
+// DepositEvidence uses fixed public RPCs. No exchange or wallet key is sent.
+func (r *BitgetReader) DepositEvidence(ctx context.Context, v d.AnyshDeposit) (*d.WalletTransaction, error) {
+	unsupported := &d.WalletTransaction{Status: "unsupported"}
+	if !txHashPattern.MatchString(v.TxID) || !d.PolygonRecipient(v.Address) || !d.PolygonAddressPattern.MatchString(v.Contract) || v.Contract == "0x0000000000000000000000000000000000000000" {
+		return unsupported, nil
+	}
+	var endpoint, chainID string
+	switch strings.ToLower(strings.TrimPrefix(v.Chain, v.Asset+"-")) {
+	case "polygon", "matic", "polygon (usdt0)":
+		endpoint, chainID = polygonRPC, "0x89"
+	case "bsc", "bep20", "bnb smart chain", "bnb chain":
+		endpoint, chainID = "https://bsc-dataseed.bnbchain.org", "0x38"
+	case "plasma", "xpl":
+		endpoint, chainID = "https://rpc.plasma.to", "0x2611"
+	case "ethereum", "erc20", "eth":
+		endpoint, chainID = "https://eth.drpc.org", "0x1"
+	case "arbitrum", "arbitrum one", "arbitrumone":
+		endpoint, chainID = "https://arbitrum.drpc.org", "0xa4b1"
+	case "optimism", "op", "op mainnet":
+		endpoint, chainID = "https://optimism.drpc.org", "0xa"
+	case "base":
+		endpoint, chainID = "https://base.drpc.org", "0x2105"
+	default:
+		return unsupported, nil
+	}
+	return r.tokenReceipt(ctx, v.TxID, v.Address, endpoint, chainID, v.Contract, -1)
+}
+
+func (r *BitgetReader) tokenReceipt(ctx context.Context, hash, address, endpoint, chainID, contract string, scale int32) (*d.WalletTransaction, error) {
 	bad := &BitgetReadError{Service: "polygon"}
 	var chain string
-	if err := r.polygonCall(ctx, "eth_chainId", []any{}, &chain); err != nil {
+	if err := r.rpcCall(ctx, endpoint, "eth_chainId", []any{}, &chain); err != nil {
 		return nil, err
 	}
-	if chain != "0x89" {
+	if chain != chainID {
 		return nil, bad
 	}
 	var receipt *rpcReceipt
-	if err := r.polygonCall(ctx, "eth_getTransactionReceipt", []any{hash}, &receipt); err != nil {
+	if err := r.rpcCall(ctx, endpoint, "eth_getTransactionReceipt", []any{hash}, &receipt); err != nil {
 		return nil, err
 	}
 	if receipt == nil {
@@ -85,7 +117,7 @@ func (r *BitgetReader) polygonReceipt(ctx context.Context, hash, address string)
 		return nil, bad
 	}
 	var finalized *rpcBlock
-	if err := r.polygonCall(ctx, "eth_getBlockByNumber", []any{"finalized", false}, &finalized); err != nil {
+	if err := r.rpcCall(ctx, endpoint, "eth_getBlockByNumber", []any{"finalized", false}, &finalized); err != nil {
 		return nil, err
 	}
 	if finalized == nil {
@@ -99,7 +131,7 @@ func (r *BitgetReader) polygonReceipt(ctx context.Context, hash, address string)
 		return nil, nil
 	}
 	var block *rpcBlock
-	if err := r.polygonCall(ctx, "eth_getBlockByNumber", []any{receipt.BlockNumber, false}, &block); err != nil {
+	if err := r.rpcCall(ctx, endpoint, "eth_getBlockByNumber", []any{receipt.BlockNumber, false}, &block); err != nil {
 		return nil, err
 	}
 	if block == nil || !strings.EqualFold(block.Hash, receipt.BlockHash) || block.Number != receipt.BlockNumber {
@@ -110,6 +142,9 @@ func (r *BitgetReader) polygonReceipt(ctx context.Context, hash, address string)
 		return nil, bad
 	}
 	tx := &d.WalletTransaction{TxID: strings.ToLower(hash), Chain: "polygon", Status: "failed", At: time.Unix(int64(stamp), 0).UTC()}
+	if chainID != "0x89" {
+		tx.Chain = chainID
+	}
 	if receipt.Status == "0x0" {
 		return tx, nil
 	}
@@ -117,9 +152,23 @@ func (r *BitgetReader) polygonReceipt(ctx context.Context, hash, address string)
 	if receipt.Logs == nil {
 		return nil, bad
 	}
+	if scale < 0 {
+		var encoded string
+		if err := r.rpcCall(ctx, endpoint, "eth_call", []any{map[string]string{"to": contract, "data": "0x313ce567"}, receipt.BlockNumber}, &encoded); err != nil {
+			return nil, err
+		}
+		if !txHashPattern.MatchString(encoded) {
+			return nil, bad
+		}
+		decimals, err := strconv.ParseUint(encoded[2:], 16, 8)
+		if err != nil || decimals > 24 {
+			return nil, bad
+		}
+		scale = int32(decimals)
+	}
 	toTopic := "0x" + strings.Repeat("0", 24) + strings.ToLower(address[2:])
 	for _, log := range receipt.Logs {
-		if !strings.EqualFold(log.Address, d.PolygonUSDT) || len(log.Topics) != 3 || !strings.EqualFold(log.Topics[0], transferTopic) || !strings.EqualFold(log.Topics[2], toTopic) {
+		if !strings.EqualFold(log.Address, contract) || len(log.Topics) != 3 || !strings.EqualFold(log.Topics[0], transferTopic) || !strings.EqualFold(log.Topics[2], toTopic) {
 			continue
 		}
 		_, ok := hexQuantity(log.LogIndex)
@@ -127,7 +176,7 @@ func (r *BitgetReader) polygonReceipt(ctx context.Context, hash, address string)
 			return nil, bad
 		}
 		amount, _ := new(big.Int).SetString(log.Data[2:], 16)
-		tx.Transfers = append(tx.Transfers, d.WalletTransfer{Kind: "transfer", Contract: d.PolygonUSDT, To: address, Amount: decimal.NewFromBigInt(amount, -6).String(), LogIndex: log.LogIndex})
+		tx.Transfers = append(tx.Transfers, d.WalletTransfer{Kind: "transfer", Contract: contract, To: address, Amount: decimal.NewFromBigInt(amount, -scale).String(), LogIndex: log.LogIndex})
 	}
 	return tx, nil
 }

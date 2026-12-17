@@ -28,6 +28,7 @@ type BinanceAPI interface {
 	Lookup(context.Context, d.BinanceOrder) (d.BinanceOrder, error)
 }
 type BinanceService struct {
+	Sample   BalanceSampler
 	DB       BinanceStore
 	API      BinanceAPI
 	Policy   d.FundingPolicy
@@ -80,7 +81,7 @@ func (s BinanceService) quote(ctx context.Context, id, amount string, admin uint
 		if e = s.API.Allowed(ctx, b); e != nil {
 			return row, e
 		}
-		return d.BinanceOrder{ToExchange: strings.EqualFold(s.Policy.ExchangeAddress, b.Address), ConnectionID: conn, Slot: &conn, AdminID: admin, Account: account, Binding: id, Address: b.Address, Label: b.Label, Chain: b.Chain, Asset: b.Asset, Contract: b.Contract, Amount: n.String(), Fee: fee.String()}, nil
+		return d.BinanceOrder{Deposit: b.Deposit("binance", n.String()), ToExchange: strings.EqualFold(s.Policy.ExchangeAddress, b.Address), ConnectionID: conn, Slot: &conn, AdminID: admin, Account: account, Binding: id, Address: b.Address, Label: b.Label, Chain: b.Chain, Asset: b.Asset, Contract: b.Contract, Amount: n.String(), Fee: fee.String()}, nil
 	}
 	return row, errors.New("bn_changed")
 }
@@ -142,6 +143,7 @@ func (s BinanceService) Command(ctx context.Context, action string, in BinanceIn
 			return nil, errors.New("bn_changed")
 		}
 		row.State = "submitting"
+		row.Deposit = s.Sample.capture(ctx, fresh.Deposit, row.ID)
 		if e = s.DB.LockBinance(s.Policy, row); e != nil {
 			return nil, e
 		}

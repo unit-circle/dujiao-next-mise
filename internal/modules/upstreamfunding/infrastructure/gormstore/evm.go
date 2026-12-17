@@ -64,6 +64,9 @@ func (r *Store) ClaimEVM(row d.BitgetWithdrawal, account string) error {
 		if res.Error == nil && res.RowsAffected != 1 {
 			return ErrFundingConflict
 		}
-		return res.Error
+		if res.Error != nil {
+			return res.Error
+		}
+		return startDeposit(tx, row.Deposit)
 	})
 }
