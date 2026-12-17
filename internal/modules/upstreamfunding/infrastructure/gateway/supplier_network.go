@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
 	"github.com/shopspring/decimal"
 	"strings"
 )
@@ -68,7 +69,7 @@ func (g Client) supplierRows(ctx context.Context) ([]network, error) {
 		}
 		expected := PolygonUSDT
 		if name == "binance" {
-			expected = "0x55d398326f99059ff775485246999027b3197955"
+			expected = d.BSCUSDT
 		}
 		_, _, err := r.validateAsset(nil, "USDT", r.Chain, expected)
 		if err != nil {

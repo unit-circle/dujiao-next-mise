@@ -2,6 +2,11 @@ package domain
 
 import "time"
 
+const (
+	BinanceSupplierChain = "USDT-BSC"
+	BSCUSDT              = "0x55d398326f99059ff775485246999027b3197955"
+)
+
 // A separate, single-use preview. Only its creator may confirm it.
 type BinanceOrder struct {
 	Deposit          *AnyshDeposit `gorm:"-" json:"-"`

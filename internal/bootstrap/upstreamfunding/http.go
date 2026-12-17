@@ -767,14 +767,18 @@ func (s *Service) book(c *gin.Context, p d.FundingPolicy, action string, bn fund
 }
 
 type binanceSupplierInput struct {
-	ID, USD, Suffix string
-	Acknowledged    bool
+	ID, USD, Suffix, Chain string
+	Acknowledged           bool
 }
 
 func (s *Service) binanceSupplierCommand(ctx context.Context, p d.FundingPolicy, g gw.Client, action string, admin uint, in binanceSupplierInput) error {
 	stale := errors.New("bn_state")
 	if admin == 0 {
 		return stale
+	}
+	// A stale UI that still labels this transfer Polygon cannot authorize BSC.
+	if (action == "bn-supplier-preview" || action == "bn-supplier-confirm") && in.Chain != d.BinanceSupplierChain {
+		return errors.New("bn_changed")
 	}
 	if action == "bn-supplier-preview" {
 		usd, err := number(in.USD, 2)
@@ -793,7 +797,7 @@ func (s *Service) binanceSupplierCommand(ctx context.Context, p d.FundingPolicy,
 	}
 	switch action {
 	case "bn-supplier-confirm":
-		if admin != row.BinanceAdmin || row.State != "ready" || !in.Acknowledged || len(row.Address) != 42 || !strings.EqualFold(in.Suffix, row.Address[36:]) {
+		if row.Chain != in.Chain || row.BinanceChain != "BSC" || admin != row.BinanceAdmin || row.State != "ready" || !in.Acknowledged || len(row.Address) != 42 || !strings.EqualFold(in.Suffix, row.Address[36:]) {
 			return stale
 		}
 		return s.pay(ctx, p, g, row)

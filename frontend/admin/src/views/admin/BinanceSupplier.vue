@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input'
 interface Topup {
   id: string
   source?: string
+  chain: string
+  binance_chain?: string
   state: string
   usd: string
   net: string
@@ -20,6 +22,8 @@ interface Topup {
   tx_id?: string
   withdrawal_id?: string
 }
+const chain = 'USDT-BSC'
+const network = (row?: Topup) => !row || row.chain === chain ? 'USDT / BSC (BEP20)' : row.chain
 const props = defineProps<{ base: string }>()
 const { t, te } = useI18n()
 const tr = (k: string) => t('funding.' + k)
@@ -36,7 +40,7 @@ const suffix = ref('')
 const ack = ref(false)
 const canConfirm = computed(() => {
   const row = current.value
-  return row?.state === 'ready' && row.address.length === 42 && ack.value &&
+  return row?.state === 'ready' && row.chain === chain && row.binance_chain === 'BSC' && row.address.length === 42 && ack.value &&
     suffix.value.toLowerCase() === row.address.slice(-6).toLowerCase() &&
     Date.parse(row.expires) > Date.now() + 60000
 })
@@ -64,8 +68,8 @@ async function run(action: 'refresh' | 'preview' | 'confirm' | 'cancel' | 'looku
   error.value = ''
   try {
     if (action !== 'refresh') {
-      const body = action === 'preview' ? { usd: usd.value } : action === 'confirm'
-        ? { id: row?.id, suffix: suffix.value, acknowledged: ack.value } : { id: row?.id }
+      const body = action === 'preview' ? { usd: usd.value, chain } : action === 'confirm'
+        ? { id: row?.id, chain, suffix: suffix.value, acknowledged: ack.value } : { id: row?.id }
       await api.post(props.base + '/binance/supplier/' + action, body)
       if (action === 'preview') usd.value = ''
     }
@@ -100,7 +104,7 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <section class="min-w-0 space-y-4 text-sm">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="text-base font-semibold">{{ tr('bnTab') }} → {{ tr('supplierManual') }} · USDT / Polygon</h3>
+      <h3 class="text-base font-semibold">{{ tr('bnTab') }} → {{ tr('supplierManual') }} · {{ network(current) }}</h3>
       <Button size="sm" variant="outline" :disabled="busy" @click="run('refresh')">{{ tr('bnRefresh') }}</Button>
     </div>
     <details class="rounded-lg border p-3">
@@ -124,7 +128,8 @@ onUnmounted(() => clearInterval(timer))
         </div>
       </div>
       <p v-if="current.issue" role="alert">{{ issue(current.issue) }}</p>
-      <template v-if="current.state === 'ready'">
+      <p v-if="current.state === 'ready' && (current.chain !== chain || current.binance_chain !== 'BSC')" role="alert">{{ tr('bn_changed') }}</p>
+      <template v-else-if="current.state === 'ready'">
         <p>{{ tr('expires') }} · {{ new Date(current.expires).toLocaleString() }}</p>
         <label class="block">{{ tr('bnSuffix') }}
           <Input v-model="suffix" class="mt-1 max-w-44" maxlength="6" autocomplete="off" :disabled="busy" />
@@ -153,7 +158,7 @@ onUnmounted(() => clearInterval(timer))
       <h3 class="font-semibold">{{ tr('history') }}</h3>
       <details v-for="row in history" :key="row.id" class="space-y-1 break-all border-t pt-2">
         <summary class="cursor-pointer">{{ new Date(row.created_at).toLocaleString() }} · {{ row.usd }} USD · {{ status(row) }}</summary>
-        <p>USDT / Polygon · {{ row.address }}</p>
+        <p>{{ network(row) }} · {{ row.address }}</p>
         <p v-if="row.total">{{ tr('net') }} {{ row.net }} USDT · {{ tr('networkFee') }} {{ row.fee }} USDT</p>
         <p>{{ tr('bnId') }} · {{ row.withdrawal_id || row.id }}</p>
         <p v-if="row.tx_id">TxID · {{ row.tx_id }}</p>

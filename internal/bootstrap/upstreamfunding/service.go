@@ -245,7 +245,7 @@ func (s *Service) startOnChain(ctx context.Context, p d.FundingPolicy, g gw.Clie
 	return s.prepare(ctx, p, g, row)
 }
 func (s *Service) startBinanceFunding(ctx context.Context, p d.FundingPolicy, g gw.Client, usd decimal.Decimal, admin uint) (d.FundingOrder, error) {
-	row := d.FundingOrder{ID: "BS" + strings.ReplaceAll(uuid.NewString(), "-", "")[:30], Source: "binance", BinanceAdmin: admin, Chain: "USDT-Polygon", ConnectionID: p.ConnectionID, Slot: &p.ConnectionID, USD: usd.StringFixed(2), State: "preparing", Revision: p.Revision}
+	row := d.FundingOrder{ID: "BS" + strings.ReplaceAll(uuid.NewString(), "-", "")[:30], Source: "binance", BinanceAdmin: admin, Chain: d.BinanceSupplierChain, ConnectionID: p.ConnectionID, Slot: &p.ConnectionID, USD: usd.StringFixed(2), State: "preparing", Revision: p.Revision}
 	if admin == 0 || !g.Active || p.SupplierKeyHash != g.SupplierKeyHash() || p.BinanceSecrets == "" || !d.PolygonRecipient(p.Address) {
 		return row, errors.New("setup")
 	}

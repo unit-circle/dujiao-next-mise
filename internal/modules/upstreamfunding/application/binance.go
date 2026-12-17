@@ -56,7 +56,7 @@ func ValidBookEntry(label, addr string, p d.FundingPolicy) bool {
 // receive the exact invoice amount after the network fee, without rounding.
 func (s BinanceService) SupplierQuote(ctx context.Context, row d.FundingOrder) (d.FundingOrder, error) {
 	net, err := d.ParseAmount(row.Net, 6)
-	if err != nil || row.Chain != "USDT-Polygon" || row.Automatic || row.Source != "binance" || !d.PolygonRecipient(row.Address) {
+	if err != nil || row.Chain != d.BinanceSupplierChain || strings.EqualFold(row.Address, d.BSCUSDT) || row.Automatic || row.Source != "binance" || !d.PolygonRecipient(row.Address) {
 		return row, errors.New("bn_changed")
 	}
 	routes, balance, err := s.API.Networks(ctx, "USDT")
@@ -65,10 +65,10 @@ func (s BinanceService) SupplierQuote(ctx context.Context, row d.FundingOrder) (
 	}
 	var route d.BinanceNetwork
 	for _, n := range routes {
-		if n.Chain != "MATIC" && n.Chain != "POLYGON" {
+		if n.Chain != "BSC" {
 			continue
 		}
-		if route.Chain != "" || !strings.EqualFold(n.Contract, d.PolygonUSDT) {
+		if route.Chain != "" || !strings.EqualFold(n.Contract, d.BSCUSDT) {
 			return row, errors.New("evm_network")
 		}
 		route = n

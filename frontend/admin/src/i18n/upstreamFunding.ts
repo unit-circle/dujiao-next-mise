@@ -1,6 +1,6 @@
 export const fundingMessages = {
   "zh-CN": {
-    bnSupplierHelp: "共用已保存的上游地址。按本单 GM Pay 地址匹配，币安须已将该地址加入 USDT / Polygon 白名单。",
+    bnSupplierHelp: "共用已保存的上游地址。按本单 GM Pay 地址匹配，币安须已将该地址加入 USDT / BSC (BEP20) 白名单。",
     bnInProgress: "请先在币安的「充值到上游商城」处理当前订单。",
     okxInProgress: "请先在欧易的「充值到上游商城」处理当前订单。",
     bnOutside: "本单收款地址不在已保存的上游名单内，已暂停。",
@@ -337,7 +337,7 @@ export const fundingMessages = {
     "terms_invalid_amount": "提币金额无效，请填写大于零的数字，或留空只查网络。"
   },
   "zh-TW": {
-    bnSupplierHelp: "共用已儲存的上游地址。依本單 GM Pay 地址配對，幣安須已將該地址加入 USDT / Polygon 白名單。",
+    bnSupplierHelp: "共用已儲存的上游地址。依本單 GM Pay 地址配對，幣安須已將該地址加入 USDT / BSC (BEP20) 白名單。",
     bnInProgress: "請先在幣安的「充值到上游商城」處理目前訂單。",
     okxInProgress: "請先在歐易的「充值到上游商城」處理目前訂單。",
     bnOutside: "本單收款地址不在已儲存的上游名單內，已暫停。",
@@ -674,7 +674,7 @@ export const fundingMessages = {
     "terms_invalid_amount": "提幣金額無效，請填寫大於零的數字，或留空只查網路。"
   },
   "en-US": {
-    bnSupplierHelp: "Uses the saved supplier list. The GM Pay address on this invoice must also be whitelisted for USDT on Polygon at Binance.",
+    bnSupplierHelp: "Uses the saved supplier list. The GM Pay address on this invoice must also be whitelisted for USDT on BSC (BEP20) at Binance.",
     bnInProgress: "Resolve the existing supplier top-up under Binance first.",
     okxInProgress: "Resolve the existing supplier top-up under OKX first.",
     bnOutside: "Paused. The invoice address is outside the saved supplier list.",

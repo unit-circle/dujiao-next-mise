@@ -437,7 +437,7 @@ it('imports twelve recipients into a disabled draft and separates the Bitget pre
 it('uses only the current supplier invoice for Binance and never resubmits while looking up a transfer', async () => {
   const base = '/admin/upstream-funding/7'
   const pool = [...'123456789a'].map(c => '0x'+c.repeat(40))
-  const invoice = {id:'BS123', source:'binance', address:pool[9], usd:'15.00', net:'15.01', fee:'0.10', total:'15.11',
+  const invoice = {id:'BS123', source:'binance', chain:'USDT-BSC', binance_chain:'BSC', address:pool[9], usd:'15.00', net:'15.01', fee:'0.10', total:'15.11',
     expires:new Date(Date.now()+600000).toISOString(), created_at:new Date().toISOString()}
   let state = ''
   api.get.mockImplementation(async (path:string) => {
@@ -462,8 +462,10 @@ it('uses only the current supplier invoice for Binance and never resubmits while
   await enter(root.querySelector('input[inputmode=decimal]')!, '15')
   button(root,'获取充值明细').click()
   await settle()
-  expect(api.post).toHaveBeenLastCalledWith(base+'/binance/supplier/preview',{usd:'15'})
+  expect(api.post).toHaveBeenLastCalledWith(base+'/binance/supplier/preview',{usd:'15',chain:'USDT-BSC'})
   expect(root.querySelector('code')?.textContent).toBe(invoice.address)
+  expect(root.textContent).toContain('USDT / BSC (BEP20)')
+  expect(root.textContent).not.toContain('Polygon')
   expect(root.textContent).toContain('15.11 USDT')
   const confirm=button(root,'确认提交币安提现')
   root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
@@ -473,7 +475,7 @@ it('uses only the current supplier invoice for Binance and never resubmits while
   confirm.click()
   confirm.click()
   await settle()
-  expect(api.post).toHaveBeenLastCalledWith(base+'/binance/supplier/confirm',{id:invoice.id,suffix:'aaaaaa',acknowledged:true})
+  expect(api.post).toHaveBeenLastCalledWith(base+'/binance/supplier/confirm',{id:invoice.id,chain:'USDT-BSC',suffix:'aaaaaa',acknowledged:true})
   expect(api.post).toHaveBeenCalledTimes(2)
   expect(root.textContent).not.toContain('确认提交币安提现')
   button(root,'查询币安记录').click()
