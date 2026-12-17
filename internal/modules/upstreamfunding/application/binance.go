@@ -51,6 +51,50 @@ func ValidBookEntry(label, addr string, p d.FundingPolicy) bool {
 	}
 	return true
 }
+
+// SupplierQuote only prices a validated cashier invoice. The supplier must
+// receive the exact invoice amount after the network fee, without rounding.
+func (s BinanceService) SupplierQuote(ctx context.Context, row d.FundingOrder) (d.FundingOrder, error) {
+	net, err := d.ParseAmount(row.Net, 6)
+	if err != nil || row.Chain != "USDT-Polygon" || row.Automatic || row.Source != "binance" || !d.PolygonRecipient(row.Address) {
+		return row, errors.New("bn_changed")
+	}
+	routes, balance, err := s.API.Networks(ctx, "USDT")
+	if err != nil {
+		return row, err
+	}
+	var route d.BinanceNetwork
+	for _, n := range routes {
+		if n.Chain != "MATIC" && n.Chain != "POLYGON" {
+			continue
+		}
+		if route.Chain != "" || !strings.EqualFold(n.Contract, d.PolygonUSDT) {
+			return row, errors.New("evm_network")
+		}
+		route = n
+	}
+	if route.Chain == "" {
+		return row, errors.New("evm_network")
+	}
+	min, e1 := decimal.NewFromString(route.Minimum)
+	max, e2 := decimal.NewFromString(route.Maximum)
+	step, e3 := decimal.NewFromString(route.Step)
+	fee, e4 := decimal.NewFromString(route.Fee)
+	free, e5 := decimal.NewFromString(balance)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || step.IsNegative() || fee.IsNegative() {
+		return row, errors.New("bn_read")
+	}
+	total := net.Add(fee)
+	if total.LessThan(min) || total.GreaterThan(max) || total.GreaterThan(free) || step.IsPositive() && !total.Mod(step).IsZero() {
+		return row, errors.New("bn_amount")
+	}
+	if err = s.API.Allowed(ctx, d.EVMBinding{Asset: "USDT", Chain: route.Chain, Address: row.Address}); err != nil {
+		return row, err
+	}
+	row.BinanceChain, row.Fee, row.Total = route.Chain, fee.String(), total.String()
+	return row, nil
+}
+
 func (s BinanceService) quote(ctx context.Context, id, amount string, admin uint) (d.BinanceOrder, error) {
 	var row d.BinanceOrder
 	conn, account := s.Policy.ConnectionID, s.API.Account()

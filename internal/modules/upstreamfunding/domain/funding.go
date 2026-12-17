@@ -23,6 +23,12 @@ type FundingPolicy struct {
 	Revision        uint     `json:"revision"`
 }
 type FundingOrder struct {
+	// Empty source identifies historical and new OKX top-ups.
+	Source       string `json:"source,omitempty"`
+	BinanceChain string `json:"binance_chain,omitempty"`
+	BinanceAdmin uint   `json:"-"`
+	Total        string `json:"total,omitempty"`
+	TxID         string `json:"tx_id,omitempty"`
 	ID           string `gorm:"primaryKey;size:32" json:"id"`
 	ConnectionID uint   `gorm:"index" json:"connection_id"`
 	// Unique while in flight; NULL releases the slot only on a definitive terminal state.

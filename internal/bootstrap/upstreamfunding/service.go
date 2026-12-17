@@ -244,6 +244,18 @@ func (s *Service) startOnChain(ctx context.Context, p d.FundingPolicy, g gw.Clie
 	}
 	return s.prepare(ctx, p, g, row)
 }
+func (s *Service) startBinanceFunding(ctx context.Context, p d.FundingPolicy, g gw.Client, usd decimal.Decimal, admin uint) (d.FundingOrder, error) {
+	row := d.FundingOrder{ID: "BS" + strings.ReplaceAll(uuid.NewString(), "-", "")[:30], Source: "binance", BinanceAdmin: admin, Chain: "USDT-Polygon", ConnectionID: p.ConnectionID, Slot: &p.ConnectionID, USD: usd.StringFixed(2), State: "preparing", Revision: p.Revision}
+	if admin == 0 || !g.Active || p.SupplierKeyHash != g.SupplierKeyHash() || p.BinanceSecrets == "" || !d.PolygonRecipient(p.Address) {
+		return row, errors.New("setup")
+	}
+	// Share the unique supplier slot with manual and automatic OKX top-ups.
+	if err := s.db.ReserveFunding(&row); err != nil {
+		return row, errors.New("active")
+	}
+	return s.prepare(ctx, p, g, row)
+}
+
 func isSupplierRecipient(p d.FundingPolicy, address string) bool {
 	if !d.PolygonRecipient(address) {
 		return false
@@ -342,6 +354,18 @@ func (s *Service) priceInvoice(ctx context.Context, p d.FundingPolicy, g gw.Clie
 	if !isSupplierRecipient(p, inv.Address) {
 		return row, s.block(&row, "supplier_unlisted")
 	}
+	if row.Source == "binance" {
+		bs, err := s.binanceService(p, false)
+		if err != nil {
+			return row, s.block(&row, "bn_read")
+		}
+		quoted, err := bs.SupplierQuote(ctx, row)
+		if err != nil {
+			return row, s.block(&row, err.Error())
+		}
+		quoted.State = "ready"
+		return quoted, s.db.MoveFunding(quoted, previous)
+	}
 	network, fee, e := g.SupplierTerms(ctx, row.Chain, inv.Actual)
 	if e != nil {
 		return row, s.block(&row, gw.TermsIssue(e))
@@ -383,47 +407,72 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 	if e != nil || !isSupplierRecipient(p, row.Address) {
 		return s.block(&row, "invoice_mismatch")
 	}
-	n, fee, e := g.SupplierTerms(ctx, row.Chain, net)
-	if e != nil {
-		// A recheck can fail transiently. Keep the original preview and retry semantics.
-		if issue := gw.TermsIssue(e); row.Issue != issue {
-			if err := s.db.ReadyIssue(row.ID, issue); err != nil {
-				return err
-			}
+	var bs fundingapp.BinanceService
+	if row.Source == "binance" {
+		if row.Automatic || row.BinanceAdmin == 0 {
+			return errors.New("bn_state")
 		}
-		return e
-	}
-	if strings.HasPrefix(row.Issue, "terms:") {
-		if err := s.db.ReadyIssue(row.ID, ""); err != nil {
+		status, err := g.TopupStatus(ctx, row.SupplierID)
+		if err != nil {
 			return err
 		}
-		row.Issue = ""
-	}
-	if row.Fee != fee.String() || row.Chain != n.Chain {
-		return s.block(&row, "quote_changed")
-	}
-	if row.Automatic {
-		balance, e := g.SupplierBalance(ctx)
+		if status != "PENDING" {
+			return s.block(&row, "invoice_mismatch")
+		}
+		bs, e = s.binanceService(p, false)
 		if e != nil {
 			return e
 		}
-		lo, _ := number(p.Threshold, 2)
-		hi, _ := number(p.Target, 2)
-		limit, _ := number(p.AutoLimit, 6)
-		if !balance.LessThan(lo) || !hi.Sub(balance).Equal(usd) || net.Add(fee).GreaterThan(limit) {
-			return s.block(&row, "rule_changed")
+		quoted, err := bs.SupplierQuote(ctx, row)
+		if err != nil {
+			return err
 		}
-	}
-	available, e := g.AvailableUSDT(ctx)
-	if e != nil {
-		return e
-	}
-	bal, e := decimal.NewFromString(available)
-	if e != nil {
-		return e
-	}
-	if shortage := net.Add(fee).Sub(bal); shortage.IsPositive() {
-		return s.block(&row, "short:"+shortage.String())
+		if quoted.Total != row.Total || quoted.Fee != row.Fee || quoted.BinanceChain != row.BinanceChain {
+			return s.block(&row, "quote_changed")
+		}
+	} else {
+		n, fee, e := g.SupplierTerms(ctx, row.Chain, net)
+		if e != nil {
+			// A recheck can fail transiently. Keep the original preview and retry semantics.
+			if issue := gw.TermsIssue(e); row.Issue != issue {
+				if err := s.db.ReadyIssue(row.ID, issue); err != nil {
+					return err
+				}
+			}
+			return e
+		}
+		if strings.HasPrefix(row.Issue, "terms:") {
+			if err := s.db.ReadyIssue(row.ID, ""); err != nil {
+				return err
+			}
+			row.Issue = ""
+		}
+		if row.Fee != fee.String() || row.Chain != n.Chain {
+			return s.block(&row, "quote_changed")
+		}
+		if row.Automatic {
+			balance, e := g.SupplierBalance(ctx)
+			if e != nil {
+				return e
+			}
+			lo, _ := number(p.Threshold, 2)
+			hi, _ := number(p.Target, 2)
+			limit, _ := number(p.AutoLimit, 6)
+			if !balance.LessThan(lo) || !hi.Sub(balance).Equal(usd) || net.Add(fee).GreaterThan(limit) {
+				return s.block(&row, "rule_changed")
+			}
+		}
+		available, e := g.AvailableUSDT(ctx)
+		if e != nil {
+			return e
+		}
+		bal, e := decimal.NewFromString(available)
+		if e != nil {
+			return e
+		}
+		if shortage := net.Add(fee).Sub(bal); shortage.IsPositive() {
+			return s.block(&row, "short:"+shortage.String())
+		}
 	}
 	// Last external read before the durable claim: never switch networks or
 	// substitute another address, even if both are on the operator's list.
@@ -448,6 +497,24 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 		return e
 	}
 	// Persist the claim BEFORE sending. Once claimed, recovery only looks up the withdrawal.
+	if row.Source == "binance" {
+		id, err := bs.API.Submit(ctx, binanceSupplierOrder(bs, row))
+		var rejection *d.BinanceRejection
+		if errors.As(err, &rejection) {
+			if e = s.block(&row, "bn_rejected"); e != nil {
+				return e
+			}
+			return err
+		}
+		if err != nil || id == "" {
+			if e = s.db.PendingIssue(row.ID, "bn_unknown"); e != nil {
+				return e
+			}
+			return errors.New("bn_unknown")
+		}
+		row.WithdrawalID, row.State = id, "sent"
+		return s.db.MoveFunding(row, "submitting")
+	}
 	wdID, e := g.SubmitWithdrawal(ctx, row.ID, row.Address, row.Chain, row.Net)
 	if errors.Is(e, gw.ErrWithdrawalReceipt) {
 		return s.db.PendingIssue(row.ID, "wd:response")
@@ -467,6 +534,39 @@ func (s *Service) pay(ctx context.Context, p d.FundingPolicy, g gw.Client, row d
 	row.State = "sent"
 	return s.db.MoveFunding(row, "submitting")
 }
+func binanceSupplierOrder(bs fundingapp.BinanceService, row d.FundingOrder) d.BinanceOrder {
+	return d.BinanceOrder{ID: row.ID, Account: bs.API.Account(), State: row.State, Asset: "USDT", Amount: row.Total, Chain: row.BinanceChain, Address: row.Address, RemoteID: row.WithdrawalID, CreatedAt: row.CreatedAt}
+}
+
+func (s *Service) reconcileBinanceFunding(ctx context.Context, p d.FundingPolicy, row d.FundingOrder) error {
+	if row.TxID != "" {
+		return nil
+	}
+	bs, err := s.binanceService(p, false)
+	if err != nil {
+		return err
+	}
+	result, err := bs.API.Lookup(ctx, binanceSupplierOrder(bs, row))
+	if err != nil {
+		return err
+	}
+	previous := row.State
+	if result.State == "sent" && previous == "sent" && row.WithdrawalID == result.RemoteID {
+		return nil
+	}
+	row.WithdrawalID, row.State, row.Issue = result.RemoteID, "sent", ""
+	switch result.State {
+	case "rejected":
+		row.State, row.Slot, row.Issue = "failed", nil, "bn_rejected"
+	case "completed":
+		row.TxID = result.TxID
+		if result.Net != row.Net || result.ActualFee != row.Fee {
+			row.Issue = "bn_difference"
+		}
+	}
+	return s.db.MoveFunding(row, previous)
+}
+
 func (s *Service) reconcile(ctx context.Context, p d.FundingPolicy, g gw.Client, row d.FundingOrder) error {
 	switch row.State {
 	case "preparing":
@@ -476,16 +576,22 @@ func (s *Service) reconcile(ctx context.Context, p d.FundingPolicy, g gw.Client,
 		if time.Now().After(row.Expires) {
 			return s.block(&row, "expired")
 		}
-		if row.Automatic && !row.ReviewRequired {
+		if row.Source == "" && row.Automatic && !row.ReviewRequired {
 			return s.pay(ctx, p, g, row)
 		}
 	case "submitting", "sent":
 		topup, supplierErr := g.TopupStatus(ctx, row.SupplierID)
 		prev := row.State
 		if topup == "CREDITED" {
+			if row.Source == "binance" {
+				row.Issue = ""
+			}
 			row.Slot = nil
 			row.State = "credited"
 			return s.db.MoveFunding(row, prev)
+		}
+		if row.Source == "binance" {
+			return s.reconcileBinanceFunding(ctx, p, row)
 		}
 		receipt, err := g.WithdrawalReceipt(ctx, row.ID)
 		if err != nil {
@@ -526,6 +632,9 @@ func (s *Service) tick(ctx context.Context, p d.FundingPolicy) error {
 	}
 	if row.ID == "" && !p.Enabled {
 		return nil
+	}
+	if row.Source == "binance" {
+		p.Secrets = ""
 	}
 	g, e := s.gateway(p.ConnectionID, p)
 	if e != nil {

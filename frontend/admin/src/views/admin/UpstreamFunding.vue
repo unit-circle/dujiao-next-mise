@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { CreditCard, Plus, Settings2, ArrowUpRight, Wallet, Landmark } from 'lucide-vue-next'
 import AnyshFunding from './AnyshFunding.vue'
 import type { Recipient } from './WithdrawalBook.vue'
+import BinanceSupplier from './BinanceSupplier.vue'
 import BinanceWithdrawal from './BinanceWithdrawal.vue'
 import BitgetExchange from './BitgetExchange.vue'
 import EvmWithdrawal from './EvmWithdrawal.vue'
@@ -58,6 +59,8 @@ function startTransfer(id:'okx'|'binance'|'bitget', row?:Recipient) {
   if(id==='okx' && !configured.value) showSettings.value=true
 }
 const binanceConfigured = ref(false)
+const binanceSupplier = ref(false)
+const binancePending = ref(false)
 const showSettings = ref(false)
 const exchangeConfigured = ref(false)
 const payoutConfigured = ref(false)
@@ -74,7 +77,7 @@ const walletConfigured = ref(false)
 const walletMessage = ref('')
 const evmPanel = ref<InstanceType<typeof EvmWithdrawal> | null>(null)
 const walletPanel = ref<InstanceType<typeof BitgetWithdrawal> | null>(null)
-interface Order { id: string; state: string; usd: string; net: string; fee: string; chain: string; address: string; automatic: boolean; review_required?: boolean; issue: string; expires: string; created_at: string }
+interface Order { source?: string; id: string; state: string; usd: string; net: string; fee: string; chain: string; address: string; automatic: boolean; review_required?: boolean; issue: string; expires: string; created_at: string }
 type Source = 'supplier' | 'okx'
 interface Reading { value: string; at: string | null; message?: string }
 const sources: Source[] = ['supplier', 'okx']
@@ -177,7 +180,9 @@ async function load(initial = false, savedWalletRevision?: number, version?: num
   const {data} = await api.get(base)
   if (version !== undefined && version !== refreshVersion) return
   const result = data.data
-  history.value = result.orders || []
+  const orders: Order[] = result.orders || []
+  history.value = orders.filter(o => !o.source)
+  binancePending.value = orders.some(o => o.source === 'binance' && ['preparing','ready','blocked','submitting','sent'].includes(o.state))
   configured.value = result.configured
   walletConfigured.value = !!result.bitget_configured
   savedSupplier.value = result.settings.address || ''
@@ -249,7 +254,7 @@ async function act(action: 'save' | 'preview' | 'confirm' | 'cancel' | 'finish-r
       await load(true)
       showSettings.value = false
       message.value = tr('saved')
-    } else if (action === 'preview' && supplierSelected.value && supplierChain.value) {
+    } else if (action === 'preview' && !binancePending.value && supplierSelected.value && supplierChain.value) {
       await api.post(base+'/preview', {id:crypto.randomUUID(),usd:amount.value, chain:supplierChain.value})
     } else if (action !== 'preview' && active.value) {
       if ((action === 'confirm' || action === 'recheck-recipient') && !supplierSelected.value) return
@@ -325,6 +330,7 @@ function chooseSupplier(event: Event) {
   settings.address = editSupplier.value ? '' : savedSupplier.value
 }
 watch(platform, () => {
+  binanceSupplier.value = false
   Object.assign(keys, {key:'', secret:'', passphrase:''})
   Object.assign(walletKeys, {key:'', secret:''})
   amount.value = message.value = walletMessage.value = ''
@@ -356,8 +362,15 @@ onUnmounted(() => clearInterval(timer))
     <p v-else-if="platform==='anysh'" class="text-sm">{{ tr('refreshFailed') }}</p>
     <BitgetExchange v-else-if="platform === 'bitget'" :start-payout="startPayout" :initial="initial" @leave="initial=undefined" :base="base + '/exchange'" :book="base + '/books/bitget'"
       :configured="exchangeConfigured" :payout-configured="payoutConfigured" :wallet="savedBitget" :exchange="savedExchange" :revision="settings.revision" @saved="exchangeSaved" />
-    <BinanceWithdrawal v-else-if="platform === 'binance'" :initial="initial" @leave="initial=undefined" :base="base" :configured="binanceConfigured"
-      :revision="settings.revision" @saved="exchangeSaved" />
+    <template v-else-if="platform === 'binance'">
+      <div v-if="binanceConfigured && !initial" class="flex flex-wrap gap-2" role="group" :aria-label="tr('destination')">
+        <Button :variant="!binanceSupplier ? 'default' : 'outline'" :aria-pressed="!binanceSupplier" @click="binanceSupplier=false">{{ tr('customTransfer') }}</Button>
+        <Button :variant="binanceSupplier ? 'default' : 'outline'" :aria-pressed="binanceSupplier" @click="binanceSupplier=true">{{ tr('supplierManual') }}</Button>
+      </div>
+      <BinanceSupplier v-if="binanceSupplier && binanceConfigured && !initial" :base="base" />
+      <BinanceWithdrawal v-else :initial="initial" @leave="initial=undefined" :base="base" :configured="binanceConfigured"
+        :revision="settings.revision" @saved="exchangeSaved" />
+    </template>
     <template v-else>
       <div class="flex flex-wrap items-center gap-2" role="group" :aria-label="tr('destination')">
         <Button v-for="(name,tab) in {book:'customTransfer',supplier:'supplierManual',evm:'evmTitle',bitget:'bitgetManual'}" :key="tab"
@@ -459,7 +472,7 @@ onUnmounted(() => clearInterval(timer))
           </label>
           <Button type="button" variant="outline" :disabled="!configured || busy || !!active" @click="loadChains">{{ tr('loadRoutes') }}</Button>
           <label class="text-sm">{{ tr('amount') }}<Input v-model="amount" inputmode="decimal" required /></label>
-          <Button type="submit" :disabled="!supplierChain || !configured || !supplierSelected || busy || !!active">{{ tr('preview') }}</Button>
+          <Button type="submit" :disabled="!supplierChain || !configured || !supplierSelected || busy || !!active || binancePending">{{ tr('preview') }}</Button>
           <Button v-if="supplierChain === 'USDT-Polygon'" type="button" variant="outline" :disabled="!configured || busy || termsLoading" @click="checkTerms">
             {{ tr(termsLoading ? 'termsLoading' : 'termsCheck') }}
           </Button>
@@ -477,6 +490,7 @@ onUnmounted(() => clearInterval(timer))
           </p>
         </div>
         <p v-if="!supplierSelected" class="text-sm text-muted-foreground">{{ tr('useSavedSupplier') }}</p>
+        <p v-if="binancePending" role="status" class="text-sm">{{ tr('bnInProgress') }}</p>
         <p v-if="active" class="text-sm">{{ tr('existing') }}</p>
         <div v-if="active" class="space-y-2 rounded-lg border p-4" aria-live="polite">
           <strong>{{ tr(active.state) }} · {{ active.usd }} USD</strong>

@@ -56,6 +56,10 @@ func Register(admin gin.IRoutes, c *container.Container) {
 	admin.GET("/upstream-funding/:id/binance", s.handle("bn-view"))
 	admin.PUT("/upstream-funding/:id/binance/credentials", s.handle("bn-credentials"))
 	admin.POST("/upstream-funding/:id/binance/preview", s.handle("bn-preview"))
+	admin.POST("/upstream-funding/:id/binance/supplier/preview", s.handle("bn-supplier-preview"))
+	admin.POST("/upstream-funding/:id/binance/supplier/confirm", s.handle("bn-supplier-confirm"))
+	admin.POST("/upstream-funding/:id/binance/supplier/cancel", s.handle("bn-supplier-cancel"))
+	admin.POST("/upstream-funding/:id/binance/supplier/lookup", s.handle("bn-supplier-lookup"))
 	admin.POST("/upstream-funding/:id/binance/confirm", s.handle("bn-confirm"))
 	admin.POST("/upstream-funding/:id/binance/cancel", s.handle("bn-cancel"))
 	admin.POST("/upstream-funding/:id/binance/lookup", s.handle("bn-lookup"))
@@ -144,6 +148,14 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		var result any
 		switch action {
+		case "bn-supplier-preview", "bn-supplier-confirm", "bn-supplier-cancel", "bn-supplier-lookup":
+			admin, ok := ginutil.GetAdminID(c)
+			var input binanceSupplierInput
+			if !ok || admin == 0 || c.ShouldBindJSON(&input) != nil {
+				e = errors.New("bn_state")
+				break
+			}
+			e = s.binanceSupplierCommand(ctx, p, g, action, admin, input)
 		case "anysh-list", "anysh-check":
 			if _, ok := ginutil.GetAdminID(c); !ok {
 				return
@@ -217,6 +229,10 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 				e = err
 				break
 			}
+			if order.Source != "" {
+				e = errors.New("state")
+				break
+			}
 			receipt, err := g.WithdrawalReceipt(ctx, order.ID)
 			if err != nil {
 				message := i18n.T(i18n.ResolveLocale(c), "funding.lookup_failed") + " (" + strings.TrimPrefix(gw.WithdrawalIssue(err), "wd:") + ")"
@@ -276,7 +292,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 				_, e = s.startOnChain(ctx, p, g, n, false, key, in.Chain)
 				break
 			}
-			if row.ID != key {
+			if row.Source != "" || row.ID != key {
 				e = errors.New("state")
 				break
 			}
@@ -748,6 +764,53 @@ func (s *Service) book(c *gin.Context, p d.FundingPolicy, action string, bn fund
 		return entry, nil
 	}
 	return nil, invalid
+}
+
+type binanceSupplierInput struct {
+	ID, USD, Suffix string
+	Acknowledged    bool
+}
+
+func (s *Service) binanceSupplierCommand(ctx context.Context, p d.FundingPolicy, g gw.Client, action string, admin uint, in binanceSupplierInput) error {
+	stale := errors.New("bn_state")
+	if admin == 0 {
+		return stale
+	}
+	if action == "bn-supplier-preview" {
+		usd, err := number(in.USD, 2)
+		if err != nil {
+			return err
+		}
+		_, err = s.startBinanceFunding(ctx, p, g, usd, admin)
+		return err
+	}
+	row, err := s.db.ActiveFunding(p.ConnectionID)
+	if err != nil {
+		return err
+	}
+	if row.ID == "" || row.Source != "binance" || row.ID != in.ID || row.Automatic {
+		return stale
+	}
+	switch action {
+	case "bn-supplier-confirm":
+		if admin != row.BinanceAdmin || row.State != "ready" || !in.Acknowledged || len(row.Address) != 42 || !strings.EqualFold(in.Suffix, row.Address[36:]) {
+			return stale
+		}
+		return s.pay(ctx, p, g, row)
+	case "bn-supplier-cancel":
+		if row.State != "preparing" && row.State != "ready" && row.State != "blocked" {
+			return stale
+		}
+		prev := row.State
+		row.State, row.Slot = "cancelled", nil
+		return s.db.MoveFunding(row, prev)
+	case "bn-supplier-lookup":
+		if row.State != "submitting" && row.State != "sent" {
+			return stale
+		}
+		return s.reconcile(ctx, p, g, row)
+	}
+	return stale
 }
 
 func (s *Service) binanceService(p d.FundingPolicy, readers bool) (fundingapp.BinanceService, error) {

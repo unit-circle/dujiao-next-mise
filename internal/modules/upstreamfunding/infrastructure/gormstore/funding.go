@@ -50,6 +50,13 @@ func (r *Store) SaveFundingPolicy(p d.FundingPolicy) error {
 			}
 		}
 		if current.BinanceSecrets != p.BinanceSecrets {
+			var pending int64
+			if err := tx.Model(&d.FundingOrder{}).Where("slot = ? AND source = ? AND state IN ?", p.ConnectionID, "binance", []string{"submitting", "sent"}).Count(&pending).Error; err != nil {
+				return err
+			}
+			if pending > 0 {
+				return ErrWithdrawalInFlight
+			}
 			if err := expireBinance(tx, p.ConnectionID); err != nil {
 				return err
 			}
