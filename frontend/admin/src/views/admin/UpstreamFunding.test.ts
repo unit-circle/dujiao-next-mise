@@ -525,9 +525,14 @@ it('isolates exchange books and requires a fresh Binance confirmation without re
   select.dispatchEvent(new Event('change'))
   await settle()
   await enter(root.querySelector('input[inputmode=decimal]')!, '10')
+  expect(root.textContent).toContain('提现金额（含网络费）')
+  expect(root.textContent).toContain('MATIC 网络费')
+  expect(root.textContent).toContain('预计链上到账9.9 USDT')
   button(root,'预览币安提现').click()
   await settle()
   expect(api.post).toHaveBeenCalledWith(base+'/binance/preview',{binding:dest.id, amount:'10'})
+  expect(root.textContent).toContain('币安预计扣款（含网络费）10 USDT')
+  expect(root.textContent).toContain('预计链上到账9.9 USDT')
   const confirm = button(root,'确认提交币安提现')
   const suffix = root.querySelector<HTMLInputElement>('input[maxlength="6"]')!
   expect(confirm.disabled).toBe(true)
@@ -704,7 +709,7 @@ it('adds a custom OKX address directly and keeps supplier settings intact',async
 it.each(['okx','bitget','binance'])('opens only the selected Anysh binding on %s without a transfer',async(source)=>{
   const base='/admin/upstream-funding/7'
   const book=source==='okx'?base+'/evm':base+'/books/'+source
-  const row={id:'card',asset:'USDC',label:'我的卡台',anysh:true,address:'0x'+'d'.repeat(40),chain:source==='okx'?'USDC-Base':'Base',contract:'0x'+'c'.repeat(40)}
+  const row={id:'card',asset:'USDC',label:'我的卡台',anysh:true,address:'0x'+'d'.repeat(40),chain:source==='okx'?'USDC-Base':source==='binance'?'BSC':'Base',contract:'0x'+'c'.repeat(40)}
   const rows=[row,{...row,id:'other',anysh:false,address:'0x'+'e'.repeat(40),label:'其他收款方'}]
   const route={...row,fee:'0.03',withdraw:true,minimum:'1',maximum:'100',precision:6}
   api.get.mockImplementation(async(url:string)=>{
@@ -732,6 +737,18 @@ it.each(['okx','bitget','binance'])('opens only the selected Anysh binding on %s
   const selected=[...root.querySelectorAll('select')].map(s=>s.value)
   expect(selected).toContain(row.id)
   expect(root.textContent).toContain(row.address)
+  if (source === 'binance') {
+    const amount = root.querySelector<HTMLInputElement>('input[inputmode=decimal]')!
+    expect(root.textContent).toContain('BSC (BEP20) 网络费0.03 USDC')
+    expect(root.textContent).toContain('Anysh 最低入金')
+    await enter(amount, '1.030000000000000001')
+    expect(root.textContent).toContain('预计链上到账1.000000000000000001 USDC')
+    await enter(amount, '0.03')
+    expect(root.textContent).toContain('提现金额必须大于网络费')
+    expect(root.textContent).not.toContain('1.000000000000000001')
+    await enter(amount, '10.03')
+    expect(root.textContent).toContain('预计链上到账10 USDC')
+  }
   expect(api.post).not.toHaveBeenCalled()
   expect(api.put).not.toHaveBeenCalled()
 })

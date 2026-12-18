@@ -119,7 +119,8 @@ func (s BinanceService) quote(ctx context.Context, id, amount string, admin uint
 		fee, e3 := decimal.NewFromString(route.Fee)
 		step, e4 := decimal.NewFromString(route.Step)
 		free, e5 := decimal.NewFromString(bal)
-		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || n.LessThan(min) || n.GreaterThan(max) || n.LessThanOrEqual(fee) || step.IsPositive() && !n.Mod(step).IsZero() || n.Add(fee).GreaterThan(free) {
+		// Manual withdrawals submit the gross amount. The network fee comes out of n.
+		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || fee.IsNegative() || n.LessThan(min) || n.GreaterThan(max) || n.LessThanOrEqual(fee) || step.IsPositive() && !n.Mod(step).IsZero() || n.GreaterThan(free) {
 			return row, errors.New("bn_amount")
 		}
 		if e = s.API.Allowed(ctx, b); e != nil {

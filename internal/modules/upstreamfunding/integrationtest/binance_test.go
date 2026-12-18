@@ -26,6 +26,7 @@ func testBinanceIndependentManualWithdrawal(t *testing.T, tagged bool) {
 	const addr = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const ct = "0xcccccccccccccccccccccccccccccccccccccccc"
 	fee, travel := "0.1", "NIL"
+	free := "100"
 	white, permit, timeout := false, true, false
 	var posted string
 	rejected := false
@@ -58,7 +59,7 @@ func testBinanceIndependentManualWithdrawal(t *testing.T, tagged bool) {
 		case "/sapi/v1/capital/withdraw/address/list":
 			return replyJSON([]any{map[string]any{"coin": "USDT", "network": network, "address": addr, "whiteStatus": white}})
 		case "/sapi/v1/capital/config/getall":
-			return replyJSON([]any{map[string]any{"coin": "USDT", "free": "100", "withdrawAllEnable": true, "networkList": []any{map[string]any{
+			return replyJSON([]any{map[string]any{"coin": "USDT", "free": free, "withdrawAllEnable": true, "networkList": []any{map[string]any{
 				"coin": "USDT", "network": network, "withdrawEnable": true, "withdrawTag": false, "withdrawFee": fee, "withdrawMin": "1", "withdrawMax": "200", "withdrawIntegerMultiple": "0.01", "contractAddress": ct}}}})
 		case "/sapi/v1/capital/withdraw/apply":
 			sends++
@@ -112,9 +113,15 @@ func testBinanceIndependentManualWithdrawal(t *testing.T, tagged bool) {
 	require.JSONEq(t, "[]", string(call("GET", "/books/bitget", nil)))
 	require.NotZero(t, f.request(t, "DELETE", "/books/bitget/"+entry.ID, nil).Code)
 	preview := map[string]string{"binding": entry.ID, "amount": "10"}
-	for _, bad := range []string{"0", "100", "10.001"} {
+	for _, bad := range []string{"0", "100.01", "10.001"} {
 		fail("/binance/preview", map[string]string{"binding": entry.ID, "amount": bad})
 	}
+	// A withdrawal of 10 includes the fee. Both preview and submission must
+	// work with exactly 10 free, including when the destination is Anysh.
+	free = "10"
+	fee = "10"
+	fail("/binance/preview", preview)
+	fee = "0.1"
 	var row d.BinanceOrder
 	start := func() map[string]any {
 		require.NoError(t, json.Unmarshal(call("POST", "/binance/preview", preview), &row))
@@ -138,6 +145,9 @@ func testBinanceIndependentManualWithdrawal(t *testing.T, tagged bool) {
 	white = false
 	fail("/binance/confirm", confirm)
 	white = true
+	free = "9.99"
+	fail("/binance/confirm", confirm)
+	free = "10"
 	fee = "0.2"
 	fail("/binance/confirm", confirm)
 	fee = "0.1"

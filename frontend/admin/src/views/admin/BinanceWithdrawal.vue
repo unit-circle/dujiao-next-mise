@@ -5,6 +5,7 @@ import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import TransferFeedback, { type Feedback } from './TransferFeedback.vue'
+import BinanceWithdrawalAmounts from './BinanceWithdrawalAmounts.vue'
 import WithdrawalBook, { type Recipient } from './WithdrawalBook.vue'
 
 interface Order extends Omit<Recipient,'id'>, Omit<Feedback,'asset'> {
@@ -152,10 +153,8 @@ onUnmounted(() => clearInterval(timer))
         <p class="break-all font-semibold">{{ tr('bn_' + active.state) }} · {{ active.label }} · {{ active.chain === 'BSC' ? 'BSC (BEP20)' : active.chain }}</p>
         <code class="block break-all">{{ active.address }}</code>
         <p v-if="active.contract" class="break-all text-muted-foreground">{{ tr('evmContract') }} · {{ active.contract }}</p>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <p>{{ tr('bnAmount') }}<strong class="block text-xl">{{ active.amount }} {{ active.asset }}</strong></p>
-          <p>{{ tr('networkFee') }}<strong class="block text-xl">{{ active.fee }} {{ active.asset }}</strong></p>
-        </div>
+        <BinanceWithdrawalAmounts :amount="active.amount" :fee="active.fee" :asset="active.asset" :chain="active.chain"
+          :anysh="initial?.anysh || recipient?.anysh" />
         <p class="break-all">{{ tr('bnId') }} · {{ active.remote_id || active.id }}</p>
         <template v-if="active.state === 'ready'">
           <p>{{ tr('bitgetExpires') }} {{ new Date(active.expires).toLocaleString() }}</p>
@@ -192,7 +191,10 @@ onUnmounted(() => clearInterval(timer))
           <Button type="submit" :disabled="!loaded || busy || !route || !amount">{{ tr('bnPreview') }}</Button>
         </form>
         <code v-if="recipient" class="block break-all">{{ recipient.address }}</code>
-        <p v-if="route">{{ tr('networkFee') }} {{ route.fee }} {{ symbol }} · {{ route.minimum }} – {{ route.maximum }} {{ symbol }}</p>
+        <template v-if="route">
+          <p>{{ tr('bnRange') }} {{ route.minimum }} – {{ route.maximum }} {{ symbol }}</p>
+          <BinanceWithdrawalAmounts :amount="amount" :fee="route.fee" :asset="symbol" :chain="route.chain" :anysh="recipient?.anysh" />
+        </template>
         <p v-else-if="recipient && available" role="alert">{{ tr('evmEmpty') }}</p>
         <p class="text-muted-foreground">{{ tr('bnHelp') }}</p>
       </template>
@@ -212,7 +214,7 @@ onUnmounted(() => clearInterval(timer))
     <details v-if="orders.length" :open="!active" class="rounded-lg border p-3">
       <summary class="cursor-pointer font-medium">{{ tr('bnHistory') }} · {{ orders.length }}</summary>
       <div v-for="r in orders" :key="r.id" class="mt-3 space-y-1 break-all border-t pt-3">
-        <strong>{{ tr('bn_'+r.state) }} {{ r.reject_code }} · {{ r.amount }} {{ r.asset }} / {{ r.chain === 'BSC' ? 'BSC (BEP20)' : r.chain }}</strong> · {{ new Date(r.created_at).toLocaleString() }}
+        <strong>{{ tr('bn_'+r.state) }} {{ r.reject_code }} · {{ tr('bnAmount') }} {{ r.amount }} {{ r.asset }} / {{ r.chain === 'BSC' ? 'BSC (BEP20)' : r.chain }}</strong> · {{ new Date(r.created_at).toLocaleString() }}
         <p>{{ r.label }} · {{ r.address }}</p>
         <p class="text-muted-foreground">{{ tr('bnId') }} · {{ r.remote_id || r.id }}</p>
         <TransferFeedback v-if="r.state === 'completed'" :row="r" :locked="busy" @check="run('lookup',r)" />
