@@ -34,7 +34,9 @@ const MISE_CATALOG_SKUS = new Set([
   'codex-credits-250-code', 'codex-credits-500-code', 'codex-credits-1000-code', 'codex-credits-2000-code', 'codex-credits-2500-code',
 ])
 
-export const isMiseCatalogSku = (sku: string): boolean => MISE_CATALOG_SKUS.has(sku.replace(/-direct$/, '-code'))
+export const isMerchantRechargeSku = (sku: string): boolean => /^merchant-[a-z0-9][a-z0-9-]{0,80}-(?:code|direct)$/.test(sku)
+
+export const isMiseCatalogSku = (sku: string): boolean => isMerchantRechargeSku(sku) || MISE_CATALOG_SKUS.has(sku.replace(/-direct$/, '-code'))
 
 export const isMiseProduct = (product: { slug?: string; skus?: { sku_code?: string }[] } | null | undefined): boolean =>
   isMiseUpgrade(product) || Boolean(product?.skus?.some(sku => isMiseCatalogSku(sku.sku_code || '')))
@@ -50,4 +52,4 @@ export const miseUpgradeSku = (tier: MiseUpgradeTier): string =>
 export const miseUpgradeTier = (sku: string): MiseUpgradeTier | null =>
   MISE_UPGRADE_TIERS.find(tier => miseUpgradeSku(tier) === sku) || null
 
-export const miseDeliveryMode = (sku: string): MiseDeliveryMode => sku.endsWith('-direct') ? 'direct' : 'code'
+export const miseDeliveryMode = (sku: string): MiseDeliveryMode => isMerchantRechargeSku(sku) || sku.endsWith('-direct') ? 'direct' : 'code'

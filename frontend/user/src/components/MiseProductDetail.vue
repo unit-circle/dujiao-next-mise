@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, Package, Truck } from 'lucide-vue-next'
 import { useLocalized } from '../composables/useProduct'
 import { processHtmlForDisplay } from '../utils/content'
-import { isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, miseDeliveryMode, miseDeliverySku, miseUpgradeSku, miseUpgradeTier, MISE_UPGRADE_TIERS, querySku, type MiseDeliveryMode, type MiseUpgradeTier } from '../utils/miseSelection'
+import { isMerchantRechargeSku, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, miseDeliveryMode, miseDeliverySku, miseUpgradeSku, miseUpgradeTier, MISE_UPGRADE_TIERS, querySku, type MiseDeliveryMode, type MiseUpgradeTier } from '../utils/miseSelection'
 
 const props = defineProps<{
   product: any
@@ -38,7 +38,8 @@ const router = useRouter()
 const upgrade = computed(() => isMiseUpgrade(props.product))
 const codexProduct = computed(() => isMiseCodexProduct(props.product))
 const customCredits = computed(() => codexProduct.value && querySku(route.query.sku) === MISE_CODEX_CUSTOM_SKU)
-const mode = computed(() => upgrade.value ? 'direct' : miseDeliveryMode(querySku(route.query.sku)))
+const merchantRecharge = computed(() => isMerchantRechargeSku(String(props.selectedSku?.sku_code || '')))
+const mode = computed(() => upgrade.value || merchantRecharge.value ? 'direct' : miseDeliveryMode(querySku(route.query.sku)))
 const tier = computed(() => miseUpgradeTier(querySku(route.query.sku)) || 'plus')
 const selectedCode = computed(() => String(props.selectedSku?.sku_code || ''))
 const currentImage = ref(0)
@@ -57,7 +58,7 @@ function selectSku(sku: any) {
   navigateSku(miseDeliverySku(String(sku.sku_code || ''), mode.value))
 }
 function selectMode(value: MiseDeliveryMode) {
-  if (customCredits.value) return
+  if (customCredits.value || merchantRecharge.value) return
   navigateSku(miseDeliverySku(selectedCode.value, value))
 }
 function selectTier(value: MiseUpgradeTier) { navigateSku(miseUpgradeSku(value)) }
@@ -100,7 +101,7 @@ function buy() {
         <div v-if="!upgrade">
           <h2>{{ t('mise.deliveryMethod') }}</h2>
           <div class="mise-options" role="group" :aria-label="t('mise.deliveryMethod')">
-            <button type="button" :disabled="customCredits" :class="{ active: mode === 'code' }" :aria-pressed="mode === 'code'" @click="selectMode('code')">{{ t('mise.code') }}</button>
+            <button type="button" :disabled="customCredits || merchantRecharge" :class="{ active: mode === 'code' }" :aria-pressed="mode === 'code'" @click="selectMode('code')">{{ t('mise.code') }}</button>
             <button type="button" :class="{ active: mode === 'direct' }" :aria-pressed="mode === 'direct'" @click="selectMode('direct')">{{ t('mise.direct') }}</button>
           </div>
         </div>

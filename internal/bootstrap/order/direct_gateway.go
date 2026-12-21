@@ -16,7 +16,9 @@ import (
 	ordertransport "github.com/dujiao-next/internal/modules/order/transport/http/directquote"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/dujiao-next/internal/shared/misequote"
+	"github.com/dujiao-next/internal/shared/recharge"
 	"github.com/dujiao-next/internal/upstream"
+	"github.com/shopspring/decimal"
 )
 
 type directGateway struct{ c *container.Container }
@@ -42,6 +44,25 @@ func (g directGateway) adapter(connectionID uint) (*upstream.MisebakoAdapter, er
 		return nil, err
 	}
 	m, ok := a.(*upstream.MisebakoAdapter)
+	if !ok {
+		return nil, orderapp.ErrDirectQuote
+	}
+	return m, nil
+}
+
+func (g directGateway) rechargeAdapter(connectionID uint) (*upstream.MerchantRechargeAdapter, error) {
+	c, err := g.c.SiteConnectionService.GetByID(connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil || c.Status != constants.ConnectionStatusActive || c.Protocol != recharge.Protocol {
+		return nil, orderapp.ErrDirectQuote
+	}
+	a, err := g.c.SiteConnectionService.GetAdapter(c)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := a.(*upstream.MerchantRechargeAdapter)
 	if !ok {
 		return nil, orderapp.ErrDirectQuote
 	}
@@ -108,7 +129,7 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 			if err != nil {
 				return t, err
 			}
-			if conn == nil || conn.Protocol != constants.ConnectionProtocolMisebako || conn.Status != constants.ConnectionStatusActive {
+			if conn == nil || (conn.Protocol != constants.ConnectionProtocolMisebako && conn.Protocol != recharge.Protocol) || conn.Status != constants.ConnectionStatusActive {
 				continue
 			}
 			if t.ConnectionID != 0 {
@@ -120,12 +141,27 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 			t.Retail = sku.PriceAmount.Decimal.StringFixed(2)
 			t.SKU = strings.TrimSuffix(code, "-code") + "-direct"
 			t.CodexCredits = misequote.CodexFixedCredits(code)
+			t.PreparationOnly = conn.Protocol == recharge.Protocol
 			if custom {
 				t.SKU = misequote.CodexCustomSKU
 				t.Retail = ""
 				t.CodexCredits = 0
 			}
 		}
+	}
+	if t.PreparationOnly {
+		if tier != "" || t.CodexCredits != 0 || t.SKU == misequote.CodexCustomSKU {
+			return t, orderapp.ErrDirectQuote
+		}
+		a, err := g.rechargeAdapter(t.ConnectionID)
+		if err != nil {
+			return t, err
+		}
+		if _, ok := a.Offer(t.SKU); !ok {
+			return t, orderapp.ErrDirectQuote
+		}
+		t.Fields = []ordercontract.QuoteField{{Key: "session", Label: "Session JSON", Type: "credential", Control: "textarea", MaxLength: 128 * 1024}}
+		return t, nil
 	}
 	a, err := g.adapter(t.ConnectionID)
 	if err != nil {
@@ -142,6 +178,16 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 }
 
 func (g directGateway) Start(ctx context.Context, t ordercontract.DirectTarget, inputs map[string]string) (string, time.Time, error) {
+	if t.PreparationOnly {
+		if len(inputs) != 1 || inputs["session"] == "" {
+			return "", time.Time{}, orderapp.ErrDirectQuote
+		}
+		a, err := g.rechargeAdapter(t.ConnectionID)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		return a.Prepare(t.SKU, inputs)
+	}
 	a, err := g.adapter(t.ConnectionID)
 	if err != nil {
 		return "", time.Time{}, err
@@ -149,6 +195,20 @@ func (g directGateway) Start(ctx context.Context, t ordercontract.DirectTarget, 
 	return a.CreateDirectQuoteRequest(ctx, t.SKU, inputs)
 }
 func (g directGateway) Read(ctx context.Context, t ordercontract.DirectTarget, id string) (*misequote.DirectQuoteStatus, error) {
+	if t.PreparationOnly {
+		a, err := g.rechargeAdapter(t.ConnectionID)
+		if err != nil {
+			return nil, err
+		}
+		p, err := a.Preparation(id)
+		if err != nil {
+			return nil, err
+		}
+		if !validRechargePreparation(t, id, p) {
+			return nil, orderapp.ErrDirectQuote
+		}
+		return &misequote.DirectQuoteStatus{Status: "quoted", Quote: &p.Quote}, nil
+	}
 	a, err := g.adapter(t.ConnectionID)
 	if err != nil {
 		return nil, err
@@ -156,7 +216,20 @@ func (g directGateway) Read(ctx context.Context, t ordercontract.DirectTarget, i
 	return a.ReadDirectQuoteRequest(ctx, id)
 }
 func (g directGateway) Bind(t ordercontract.DirectTarget, userID uint, q misequote.Quote) (misequote.Binding, error) {
-	b := misequote.Binding{AutoRefundOnRelease: true, Quote: q, UserID: userID, ProductID: t.ProductID, SKUID: t.SKUID, Retail: t.Retail}
+	b := misequote.Binding{AutoRefundOnRelease: !t.PreparationOnly, Quote: q, UserID: userID, ProductID: t.ProductID, SKUID: t.SKUID, Retail: t.Retail}
+	if t.PreparationOnly {
+		a, err := g.rechargeAdapter(t.ConnectionID)
+		if err != nil {
+			return b, err
+		}
+		p, err := a.Preparation(q.ID)
+		if err != nil {
+			return b, err
+		}
+		if !validRechargePreparation(t, q.ID, p) || !sameRechargeQuote(p.Quote, q) {
+			return b, orderapp.ErrDirectQuote
+		}
+	}
 	if q.ConnectionID != t.ConnectionID || q.SKU != t.SKU || q.CodexCredits != t.CodexCredits || !misequote.ValidateCodexSelection(q.SKU, q.CodexCredits) {
 		return b, orderapp.ErrDirectQuote
 	}
@@ -184,6 +257,9 @@ func (g directGateway) Bind(t ordercontract.DirectTarget, userID uint, q misequo
 	if json.Unmarshal([]byte(stored), &winner) != nil || winner.UserID != userID || winner.Quote.ID != q.ID || winner.Quote.SKU != q.SKU || winner.Quote.ConnectionID != q.ConnectionID || winner.ProductID != t.ProductID || winner.SKUID != t.SKUID || winner.Quote.CodexCredits != q.CodexCredits {
 		return b, orderapp.ErrDirectQuote
 	}
+	if t.PreparationOnly && (winner.AutoRefundOnRelease || !sameRechargeQuote(winner.Quote, q) || winner.Retail != b.Retail) {
+		return b, orderapp.ErrDirectQuote
+	}
 	if q.SKU == misequote.CodexCustomSKU && (!winner.Quote.CodexPricing.Valid() || *winner.Quote.CodexPricing != *q.CodexPricing || winner.Quote.CNYRate != q.CNYRate || winner.Quote.Total != q.Total || winner.Quote.Currency != q.Currency || winner.Retail != b.Retail) {
 		return b, orderapp.ErrDirectQuote
 	}
@@ -197,7 +273,22 @@ func (g directGateway) Bind(t ordercontract.DirectTarget, userID uint, q misequo
 	return winner, nil
 }
 
-func (g directGateway) ownedDirectOrder(userID uint, orderNo string) (*upstream.MisebakoAdapter, string, string, error) {
+func sameRechargeQuote(a, b misequote.Quote) bool {
+	return a.ConnectionID == b.ConnectionID && a.ID == b.ID && a.SKU == b.SKU && a.Title == b.Title && a.Currency == b.Currency && a.Total == b.Total && a.CNYRate == b.CNYRate && a.CodexCredits == b.CodexCredits && a.CodexPricing == nil && b.CodexPricing == nil && a.ExpiresAt.Equal(b.ExpiresAt)
+}
+
+func validRechargePreparation(t ordercontract.DirectTarget, id string, p *upstream.RechargePreparation) bool {
+	if p == nil || id == "" || p.Quote.ID != id || p.Quote.ConnectionID != t.ConnectionID || p.Quote.SKU != t.SKU || !p.Quote.ExpiresAt.After(time.Now()) || p.Quote.Currency != "CNY" || p.Quote.CNYRate != "" || p.Quote.CodexCredits != 0 || p.Quote.CodexPricing != nil {
+		return false
+	}
+	if p.Offer.SKU != strings.TrimSuffix(t.SKU, "-direct")+"-code" || !p.Offer.Enabled || p.Offer.Title != p.Quote.Title || !recharge.PositiveAmount(p.Offer.CostCNY) {
+		return false
+	}
+	cost, err := p.Quote.CostCNY()
+	return err == nil && cost.Equal(decimal.RequireFromString(p.Offer.CostCNY))
+}
+
+func (g directGateway) ownedDirectOrder(userID uint, orderNo string) (upstream.Adapter, string, string, error) {
 	o, err := g.c.OrderStore.GetByOrderNoAndUser(orderNo, userID)
 	if err != nil {
 		return nil, "", "", err
@@ -228,6 +319,17 @@ func (g directGateway) ownedDirectOrder(userID uint, orderNo string) (*upstream.
 	if json.Unmarshal([]byte(raw), &b) != nil || b.UserID != userID || b.ChildOrderNo() != child.OrderNo || b.Quote.ConnectionID != proc.ConnectionID {
 		return nil, "", "", orderapp.ErrDirectQuote
 	}
+	conn, err := g.c.SiteConnectionService.GetByID(proc.ConnectionID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if conn != nil && conn.Protocol == recharge.Protocol {
+		if b.AutoRefundOnRelease {
+			return nil, "", "", orderapp.ErrDirectQuote
+		}
+		a, err := g.rechargeAdapter(proc.ConnectionID)
+		return a, proc.UpstreamOrderNo, b.Quote.ID, err
+	}
 	a, err := g.adapter(proc.ConnectionID)
 	return a, proc.UpstreamOrderNo, b.Quote.ID, err
 }
@@ -248,7 +350,20 @@ func (g directGateway) Delivery(ctx context.Context, userID uint, orderNo string
 	if a == nil {
 		return &ordercontract.DirectDelivery{Available: false}, nil
 	}
-	d, err := a.DirectDelivery(ctx, id, quote)
+	if rechargeAdapter, ok := a.(*upstream.MerchantRechargeAdapter); ok {
+		// Procurement owns GetOrder and all upstream mutations. This endpoint
+		// reads its persisted status only, including ambiguous verification.
+		status, err := rechargeAdapter.RechargeStatus(quote)
+		if err != nil {
+			return nil, err
+		}
+		return &ordercontract.DirectDelivery{Available: true, Status: status}, nil
+	}
+	m, ok := a.(*upstream.MisebakoAdapter)
+	if !ok {
+		return nil, orderapp.ErrDirectQuote
+	}
+	d, err := m.DirectDelivery(ctx, id, quote)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +377,11 @@ func (g directGateway) UpdateInput(ctx context.Context, userID uint, orderNo, fi
 	if a == nil {
 		return nil, orderapp.ErrDirectQuote
 	}
-	d, err := a.UpdateDirectInput(ctx, id, quote, field, value)
+	m, ok := a.(*upstream.MisebakoAdapter)
+	if !ok {
+		return nil, orderapp.ErrDirectQuote
+	}
+	d, err := m.UpdateDirectInput(ctx, id, quote, field, value)
 	if err != nil {
 		return nil, err
 	}

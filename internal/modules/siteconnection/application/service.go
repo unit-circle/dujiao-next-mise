@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"math"
 	"reflect"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	siteconnectioncontract "github.com/dujiao-next/internal/modules/siteconnection/contract"
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/recharge"
 	"github.com/dujiao-next/internal/upstream"
 
 	"github.com/shopspring/decimal"
@@ -95,6 +98,16 @@ func (s *Service) Create(input CreateInput) (*siteconnectiondomain.Connection, e
 		protocol = constants.ConnectionProtocolDujiaoNext
 	}
 
+	if protocol == recharge.Protocol {
+		if err := validateRechargeConnection(input.RechargeConfig, input.ApiSecret); err != nil {
+			return nil, siteconnectioncontract.ErrInvalid
+		}
+		var creds recharge.Secrets
+		if err := json.Unmarshal([]byte(input.ApiSecret), &creds); err != nil || strings.TrimSpace(creds.CardAPIKey) == "" {
+			return nil, siteconnectioncontract.ErrInvalid
+		}
+	}
+
 	encryptedSecret, err := crypto.Encrypt(s.encryptKey, input.ApiSecret)
 	if err != nil {
 		return nil, err
@@ -129,6 +142,7 @@ func (s *Service) Create(input CreateInput) (*siteconnectiondomain.Connection, e
 		PriceMarkupPercent: decimal.NewFromFloat(input.PriceMarkupPercent),
 		PriceRoundingMode:  roundingMode,
 		CategoryMarkups:    normalizeCategoryMarkups(input.CategoryMarkups),
+		RechargeConfig:     input.RechargeConfig,
 		AutoSyncPrice:      input.AutoSyncPrice,
 	}
 
@@ -176,6 +190,46 @@ func (s *Service) Update(id uint, input UpdateInput) (*siteconnectiondomain.Conn
 	}
 	if strings.TrimSpace(input.Protocol) != "" {
 		conn.Protocol = strings.TrimSpace(input.Protocol)
+	}
+	if input.RechargeConfig != nil {
+		conn.RechargeConfig = input.RechargeConfig
+	}
+	if conn.Protocol == recharge.Protocol {
+		secret, err := s.decryptSecret(conn)
+		if err != nil {
+			return nil, err
+		}
+		var credentials recharge.Secrets
+		if err := json.Unmarshal([]byte(secret), &credentials); err != nil {
+			return nil, siteconnectioncontract.ErrInvalid
+		}
+		legacyConfig, err := recharge.Parse(conn.RechargeConfig)
+		if err != nil {
+			return nil, siteconnectioncontract.ErrInvalid
+		}
+		if strings.TrimSpace(credentials.CardAPIKey) == "" && strings.TrimSpace(legacyConfig.CardAPIKey) != "" {
+			credentials.CardAPIKey = strings.TrimSpace(legacyConfig.CardAPIKey)
+			secretBytes, err := json.Marshal(credentials)
+			if err != nil {
+				return nil, err
+			}
+			encrypted, err := crypto.Encrypt(s.encryptKey, string(secretBytes))
+			if err != nil {
+				return nil, err
+			}
+			conn.ApiSecret = encrypted
+			cleanConfig := make(map[string]any, len(conn.RechargeConfig))
+			for key, value := range conn.RechargeConfig {
+				if key != "card_api_key" {
+					cleanConfig[key] = value
+				}
+			}
+			conn.RechargeConfig = cleanConfig
+			secret = string(secretBytes)
+		}
+		if err := validateRechargeConnection(conn.RechargeConfig, secret); err != nil {
+			return nil, siteconnectioncontract.ErrInvalid
+		}
 	}
 	if input.CallbackURL != "" {
 		conn.CallbackURL = strings.TrimSpace(input.CallbackURL)
@@ -279,20 +333,7 @@ func (s *Service) Ping(id uint) (*PingResult, error) {
 		return nil, siteconnectioncontract.ErrNotFound
 	}
 
-	// 解密 secret
-	decrypted, err := s.decryptSecret(conn)
-	if err != nil {
-		return nil, err
-	}
-
-	adapter, err := upstream.NewAdapter(&siteconnectiondomain.Connection{
-		ID:          conn.ID,
-		BaseURL:     conn.BaseURL,
-		ApiKey:      conn.ApiKey,
-		ApiSecret:   decrypted,
-		Protocol:    conn.Protocol,
-		MiseCNYRate: conn.MiseCNYRate,
-	}, s.uploadsDir, s.supplierRefs())
+	adapter, err := s.GetAdapter(conn)
 	if err != nil {
 		return nil, err
 	}
@@ -349,14 +390,19 @@ func (s *Service) GetAdapter(conn *siteconnectiondomain.Connection) (upstream.Ad
 		return nil, err
 	}
 
-	return upstream.NewAdapter(&siteconnectiondomain.Connection{
-		ID:          conn.ID,
-		BaseURL:     conn.BaseURL,
-		ApiKey:      conn.ApiKey,
-		ApiSecret:   decrypted,
-		Protocol:    conn.Protocol,
-		MiseCNYRate: conn.MiseCNYRate,
-	}, s.uploadsDir, s.supplierRefs())
+	adapterConn := &siteconnectiondomain.Connection{
+		ID:             conn.ID,
+		BaseURL:        conn.BaseURL,
+		ApiKey:         conn.ApiKey,
+		ApiSecret:      decrypted,
+		Protocol:       conn.Protocol,
+		MiseCNYRate:    conn.MiseCNYRate,
+		RechargeConfig: conn.RechargeConfig,
+	}
+	if conn.Protocol == recharge.Protocol {
+		return upstream.NewMerchantRechargeAdapter(adapterConn, s.uploadsDir, s.supplierRefs(), s.encryptKey)
+	}
+	return upstream.NewAdapter(adapterConn, s.uploadsDir, s.supplierRefs())
 }
 
 func (s *Service) decryptSecret(conn *siteconnectiondomain.Connection) (string, error) {
@@ -379,4 +425,34 @@ func (s *Service) normalizeExchangeRate(rate float64) decimal.Decimal {
 func (s *Service) supplierRefs() upstream.SupplierRefs {
 	refs, _ := s.connRepo.(upstream.SupplierRefs)
 	return refs
+}
+
+// validateRechargeConnection keeps credential material in the encrypted secret field.
+func validateRechargeConnection(config jsonmap.JSON, secret string) error {
+	parsed, err := recharge.Parse(config)
+	if err != nil {
+		return siteconnectioncontract.ErrInvalid
+	}
+	var credentials recharge.Secrets
+	decoder := json.NewDecoder(strings.NewReader(secret))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&credentials); err != nil {
+		return siteconnectioncontract.ErrInvalid
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return siteconnectioncontract.ErrInvalid
+	}
+	cardKey := strings.TrimSpace(credentials.CardAPIKey)
+	if cardKey == "" {
+		cardKey = strings.TrimSpace(parsed.CardAPIKey) // legacy connections kept this value in recharge_config
+	}
+	if strings.TrimSpace(credentials.MerchantAPIKey) == "" || cardKey == "" || strings.TrimSpace(credentials.CardSecret) == "" {
+		return siteconnectioncontract.ErrInvalid
+	}
+	return nil
+}
+
+// ValidateRechargeConnection validates the separated recharge and card API credentials.
+func ValidateRechargeConnection(config jsonmap.JSON, secret string) error {
+	return validateRechargeConnection(config, secret)
 }

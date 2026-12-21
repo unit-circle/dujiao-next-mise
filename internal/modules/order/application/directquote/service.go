@@ -116,7 +116,7 @@ func (s *DirectQuoteService) Create(ctx context.Context, userID uint, input orde
 	if err != nil {
 		return nil, err
 	}
-	return &ordercontract.DirectQuoteResult{Ticket: ticket, Status: "pending", ExpiresAt: expires, SKU: target.SKU, CodexCredits: target.CodexCredits}, nil
+	return &ordercontract.DirectQuoteResult{PreparationOnly: target.PreparationOnly, Ticket: ticket, Status: "pending", ExpiresAt: expires, SKU: target.SKU, CodexCredits: target.CodexCredits}, nil
 }
 
 func normalizeDirectInputs(fields []ordercontract.QuoteField, raw map[string]string) (map[string]string, error) {
@@ -264,7 +264,7 @@ func (s *DirectQuoteService) Status(ctx context.Context, userID uint, ticket str
 	if err != nil {
 		return nil, err
 	}
-	result := &ordercontract.DirectQuoteResult{Status: status.Status, ExpiresAt: claims.ExpiresAt.Time, SKU: claims.Target.SKU, CodexCredits: claims.Target.CodexCredits}
+	result := &ordercontract.DirectQuoteResult{PreparationOnly: claims.Target.PreparationOnly, Status: status.Status, ExpiresAt: claims.ExpiresAt.Time, SKU: claims.Target.SKU, CodexCredits: claims.Target.CodexCredits}
 	if status.Status == "declined" {
 		result.DeclineCode = status.DeclineCode
 	}

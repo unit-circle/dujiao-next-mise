@@ -12,6 +12,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/recharge"
 )
 
 // 上游商品状态相关哨兵错误（adapter 层归一化）
@@ -184,8 +185,22 @@ type Adapter interface {
 	DownloadImage(ctx context.Context, imageURL string) (localPath string, err error)
 }
 
+// RechargeAdapter exposes the server-side quote preparation and order tracking
+// path used by the direct checkout flow. It deliberately has no pre-payment
+// funding operation.
+type RechargeAdapter interface {
+	Adapter
+	Offer(sku string) (recharge.Offer, bool)
+	Prepare(sku string, inputs map[string]string) (string, time.Time, error)
+	Preparation(id string) (*RechargePreparation, error)
+	RechargeStatus(id string) (string, error)
+}
+
 // NewAdapter 根据协议类型创建适配器
 func NewAdapter(conn *siteconnectiondomain.Connection, uploadsDir string, refs ...SupplierRefs) (Adapter, error) {
+	if conn == nil {
+		return nil, errors.New("connection required")
+	}
 	switch conn.Protocol {
 	case constants.ConnectionProtocolDujiaoNext:
 		return NewDujiaoNextAdapter(conn, uploadsDir), nil
@@ -198,4 +213,10 @@ func NewAdapter(conn *siteconnectiondomain.Connection, uploadsDir string, refs .
 	default:
 		return nil, fmt.Errorf("unsupported protocol: %s", conn.Protocol)
 	}
+}
+
+// NewMerchantRechargeAdapterWithKey builds the credential-backed payment
+// adapter. Siteconnection owns decrypting the stored credential envelope.
+func NewMerchantRechargeAdapterWithKey(conn *siteconnectiondomain.Connection, uploadsDir string, refs SupplierRefs, key []byte) (*MerchantRechargeAdapter, error) {
+	return NewMerchantRechargeAdapter(conn, uploadsDir, refs, key)
 }

@@ -189,7 +189,8 @@
       "WAITING": "Processing delivery",
       "DELIVERED": "Delivery completed",
       "RELEASED": "Order closed. Check your order details for refund progress.",
-      "REFUNDED": "Order closed. Check your order details for refund progress."
+      "REFUNDED": "Order closed. Check your order details for refund progress.",
+      "pending_verification": "Pending verification"
     },
     "plusTier": "Upgrade to Plus",
     "upgradeProTier": "Upgrade to Pro {tier}",
@@ -206,7 +207,13 @@
     "infoSubmitted": "Delivery information submitted. You do not need to enter it again.",
     "paymentComplete": "Payment received",
     "paymentCompleteHint": "Payment confirmed. Your delivery is being processed.",
-    "viewOrder": "View order"
+    "viewOrder": "View order",
+    "rechargePendingVerification": "Order prepared; account verification is pending. This price comes from the configured plan. Verification and recharge begin after payment.",
+    "rechargeIntro": "The selected plan and country come from merchant configuration. Submit the complete Session JSON, or complete Grok Cookie JSON containing sso and sso_rw. Verification and recharge take place after payment.",
+    "rechargePrepare": "Prepare recharge order",
+    "rechargeSession": "Complete Session / Grok Cookie JSON",
+    "rechargeCredentialHint": "ChatGPT: paste the complete Session JSON. Grok: paste the complete Cookie JSON containing sso and sso_rw. This input is used for this recharge and is not saved in browser storage.",
+    "rechargeOnlyDirect": "This plan uses direct account recharge"
   },
   "common": {
     "siteName": "Dujiao-Next",

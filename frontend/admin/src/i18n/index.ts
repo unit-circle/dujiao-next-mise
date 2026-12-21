@@ -7,6 +7,7 @@ import { createI18n } from 'vue-i18n'
 
 const messages = {
   'zh-CN': {
+    rechargeConfig: {"operationType":"开卡操作类型（卡台开卡响应的 operation_type 原值）","protocol":"商户充值","merchantSection":"充值台（merchant-api.md）","merchantBaseUrl":"充值台 API Base URL","merchantBaseUrlHint":"对应充值台 https://admin-lm.zdhxylc.shop/api/v1；此 URL 用于提交充值订单。","merchantKey":"充值台 API Key（merchant-api.md）","merchantKeyHint":"填充值台「个人中心 → 专属 API Key」；仅作为充值台请求头 X-API-Key。","cardSection":"卡台（external-api.md）","cardKeyHint":"卡台 API Key 发送到 X-API-Key；卡台 Secret 用于 HMAC-SHA256 签名。两项属于卡台，不能与上方充值台 API Key 混用。","cardSecret":"卡台 Secret（签名密钥）","cardUrl":"卡台 API Base URL","cardKey":"卡台 API Key（X-API-Key）","secretPair":"新建时填写充值台 API Key、卡台 API Key 和卡台 Secret。编辑时密钥留空保留原值；更新密钥时请完整填写三项。所有密钥仅保存在服务端。","offersHint":"按卡台 GET /products 返回的产品 ID、支持国家和最低金额配置套餐；金额以两位小数字符串填写。","sku":"SKU（merchant-开头、-code结尾）","title":"套餐名称","plan":"充值计划（merchant-api.md 的 planType）","choosePlan":"选择计划","country":"国家（两位大写代码，须受卡产品支持）","cardProduct":"卡台 GET /products 返回的产品 ID","amount":"卡片初始金额（满足产品最低要求）","cost":"本地成本（CNY）","enabled":"启用套餐","add":"添加套餐"},
     checkoutCopy: checkoutCopyMessages['zh-CN'],
     funding: fundingMessages['zh-CN'],
     smsReceive: smsReceiveMessages['zh-CN'],
@@ -4861,6 +4862,7 @@ const messages = {
     },
   },
   'zh-TW': {
+    rechargeConfig: {"operationType":"開卡操作類型（卡台開卡回應的 operation_type 原值）","protocol":"商戶充值","merchantSection":"充值台（merchant-api.md）","merchantBaseUrl":"充值台 API Base URL","merchantBaseUrlHint":"對應充值台 https://admin-lm.zdhxylc.shop/api/v1；此 URL 用於提交充值訂單。","merchantKey":"充值台 API Key（merchant-api.md）","merchantKeyHint":"填充值台「個人中心 → 專屬 API Key」；僅作為充值台請求標頭 X-API-Key。","cardSection":"卡台（external-api.md）","cardKeyHint":"卡台 API Key 傳送至 X-API-Key；卡台 Secret 用於 HMAC-SHA256 簽名。兩項屬於卡台，不能與上方充值台 API Key 混用。","cardSecret":"卡台 Secret（簽名密鑰）","cardUrl":"卡台 API Base URL","cardKey":"卡台 API Key（X-API-Key）","secretPair":"新建時填寫充值台 API Key、卡台 API Key 和卡台 Secret。編輯時密鑰留空保留原值；更新密鑰時請完整填寫三項。所有密鑰僅保存在伺服器。","offersHint":"按卡台 GET /products 返回的產品 ID、支援國家和最低金額配置套餐；金額以兩位小數字串填寫。","sku":"SKU（merchant-開頭、-code結尾）","title":"套餐名稱","plan":"充值計畫（merchant-api.md 的 planType）","choosePlan":"選擇計畫","country":"國家（兩位大寫代碼，須受卡產品支援）","cardProduct":"卡台 GET /products 返回的產品 ID","amount":"卡片初始金額（符合產品最低要求）","cost":"本地成本（CNY）","enabled":"啟用套餐","add":"新增套餐"},
     checkoutCopy: checkoutCopyMessages['zh-TW'],
     funding: fundingMessages['zh-TW'],
     smsReceive: smsReceiveMessages['zh-TW'],
@@ -9715,6 +9717,7 @@ const messages = {
     },
   },
   'en-US': {
+    rechargeConfig: {"operationType":"Operation type: exact operation_type returned by card issue response","protocol":"Merchant recharge","merchantSection":"Recharge platform (merchant-api.md)","merchantBaseUrl":"Recharge platform API Base URL","merchantBaseUrlHint":"Use https://admin-lm.zdhxylc.shop/api/v1 for recharge orders.","merchantKey":"Recharge platform API Key (merchant-api.md)","merchantKeyHint":"Copy from Recharge platform Personal Center → Dedicated API Key. Used only as that platform's X-API-Key.","cardSection":"Card platform (external-api.md)","cardKeyHint":"Card API Key is sent as X-API-Key; Card Secret signs requests with HMAC-SHA256. These credentials belong to the card platform and differ from the recharge platform key.","cardSecret":"Card platform Secret (signing key)","cardUrl":"Card platform API Base URL","cardKey":"Card platform API Key (X-API-Key)","secretPair":"On creation, enter the recharge API Key, card API Key and card Secret. When editing, leave credentials blank to retain saved values; enter all three to replace them. Secrets are stored only on the server.","offersHint":"Use product IDs, supported countries and minimum amounts returned by card GET /products. Enter amounts as decimal strings with two fractional digits.","sku":"SKU (merchant- prefix, -code suffix)","title":"Plan title","plan":"Recharge plan (merchant-api.md planType)","choosePlan":"Choose plan","country":"Country (two uppercase letters, supported by card product)","cardProduct":"Product ID returned by card GET /products","amount":"Initial card amount (must meet product minimum)","cost":"Local cost (CNY)","enabled":"Enable plan","add":"Add plan"},
     checkoutCopy: checkoutCopyMessages['en-US'],
     funding: fundingMessages['en-US'],
     smsReceive: smsReceiveMessages['en-US'],

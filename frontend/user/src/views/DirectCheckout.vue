@@ -17,7 +17,7 @@ import SafeDescriptionLinks from '../components/SafeDescriptionLinks.vue'
 import DeliveryNote from '../components/DeliveryNote.vue'
 import MisePaymentPanel from '../components/MisePaymentPanel.vue'
 import PaymentAmountBreakdown from '../components/payment/PaymentAmountBreakdown.vue'
-import { isMiseCatalogSku, isMiseProduct, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, MISE_CODEX_ANCHOR_SKU, miseCodexQuantity, miseCodexFixedSku, miseCodeSku, miseUpgradeSku, miseUpgradeTier, querySku } from '../utils/miseSelection'
+import { isMerchantRechargeSku, isMiseCatalogSku, isMiseProduct, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, MISE_CODEX_ANCHOR_SKU, miseCodexQuantity, miseCodexFixedSku, miseCodeSku, miseUpgradeSku, miseUpgradeTier, querySku } from '../utils/miseSelection'
 import { directFieldDefaults, visibleDirectFields, directFieldSubmission, directErrorMessage } from '../utils/directFields'
 import { submittedAccountEmail } from '../utils/submittedAccount'
 
@@ -45,6 +45,7 @@ const state = ref<'form' | 'pending' | 'quoted' | 'expired' | 'declined'>('form'
 const ticket = ref('')
 // Display-only data from this submission; never added to API bodies or storage.
 const targetAccount = ref('')
+const enteredAccount = computed(() => submittedAccountEmail(inputs.session))
 const targetAccountOrderNo = ref('')
 const targetAccountExpiresAt = ref(0)
 const quotedCreditsQuantity = ref<number | null>(null)
@@ -58,6 +59,7 @@ type VerifiedQuote = {
   eligibility_summary?: string
   sku?: string
   codex_credits_quantity?: number
+  preparation_only?: boolean
 }
 const quote = ref<VerifiedQuote | null>(null)
 const declineCode = ref('')
@@ -86,6 +88,7 @@ const productImage = computed(() => {
 })
 const upgrade = computed(() => isMiseUpgrade(product.value))
 const skuCode = computed(() => querySku(route.query.sku) || (upgrade.value ? miseUpgradeSku('plus') : ''))
+const merchantRecharge = computed(() => isMerchantRechargeSku(skuCode.value))
 const upgradeTier = computed(() => miseUpgradeTier(skuCode.value))
 const customCredits = computed(() => skuCode.value === MISE_CODEX_CUSTOM_SKU && isMiseCodexProduct(product.value))
 const creditsQuantity = computed(() => state.value === 'form' && !orderNo.value
@@ -138,7 +141,7 @@ function reset(preserveAccountForOrder = '') {
   }
 }
 function fieldLabel(field: QuoteField) {
-  if (field.key === 'session') return t('mise.fieldSession')
+  if (field.key === 'session') return t(merchantRecharge.value ? 'mise.rechargeSession' : 'mise.fieldSession')
   const billingLabels: Record<string, string> = { billing_name: 'fieldBillingName', billing_address: 'fieldBillingAddress', billing_line1: 'fieldBillingLine1', billing_line2: 'fieldBillingLine2', billing_city: 'fieldBillingCity', billing_state: 'fieldBillingState', billing_postal_code: 'fieldBillingPostalCode', billing_country: 'fieldBillingCountry' }
   if (billingLabels[field.key]) return t(`mise.${billingLabels[field.key]}`)
   if (field.key === 'codex_credits_quantity') return t('mise.codexCreditsQuantity')
@@ -281,7 +284,7 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
     <RouterLink class="mise-back" :to="productLink"><ArrowLeft :size="18" />{{ copy('backToProduct') }}</RouterLink>
     <h1>{{ copy('title', 'checkout.title') }}</h1>
     <TeamWorkspaceSelector v-if="!orderNo" />
-    <p class="mise-intro whitespace-pre-wrap">{{ copy('intro', 'mise.quoteIntro') }}</p>
+    <p class="mise-intro whitespace-pre-wrap">{{ merchantRecharge ? t('mise.rechargeIntro') : copy('intro', 'mise.quoteIntro') }}</p>
     <ol class="mise-steps" :aria-label="t('mise.direct')">
       <li v-for="(key, index) in ['stepInfo', 'stepPayment', 'stepComplete']" :key="key" :class="{ active: currentStep === index + 1, completed: currentStep > index + 1 }" :aria-current="currentStep === index + 1 ? 'step' : undefined"><span><Check v-if="currentStep > index + 1" :size="16" /><template v-else>{{ index + 1 }}</template></span>{{ copy(key) }}</li>
     </ol>
@@ -299,6 +302,7 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
               <div v-for="(field, index) in visibleFields" :key="field.key" class="mise-field">
                 <label :for="`mise-input-${field.key}`" :id="`mise-label-${field.key}`">{{ fieldLabel(field) }} <small v-if="field.optional">{{ t('mise.optional') }}</small></label>
                 <small v-if="field.description" :id="`mise-field-description-${index}`"><SafeDescriptionLinks :text="field.description" /></small>
+                <small v-if="merchantRecharge && field.key === 'session'">{{ t('mise.rechargeCredentialHint') }}</small>
                 <small v-if="field.key === 'codex_credits_quantity'">{{ t('mise.codexCreditsRange') }}</small>
                 <div v-if="field.type === 'select' && field.control === 'segmented'" class="mise-segmented" role="group" :aria-labelledby="`mise-label-${field.key}`">
                   <label v-for="(option, optionIndex) in field.options" :key="option" :class="{ selected: inputs[field.key] === option }">
@@ -318,13 +322,13 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
             </fieldset>
             <template v-if="!orderNo && state === 'form'">
               <label class="mise-consent"><input v-model="consent" type="checkbox" required :disabled="busy" />{{ t('mise.consent') }}</label>
-              <div class="mise-verify-row"><button type="submit" class="mise-primary mise-verify" :disabled="busy || !consent">{{ busy ? t('common.loading') : copy('requestQuote', 'mise.verify') }}</button></div>
+              <div class="mise-verify-row"><button type="submit" class="mise-primary mise-verify" :disabled="busy || !consent">{{ busy ? t('common.loading') : merchantRecharge ? t('mise.rechargePrepare') : copy('requestQuote', 'mise.verify') }}</button></div>
             </template>
           </form>
           <template v-if="!orderNo">
             <p v-if="state === 'pending'" class="mise-loading" role="status">{{ t('mise.quoting') }}</p>
             <div v-else-if="state === 'quoted' && quote" class="mise-quote-actions">
-              <p v-if="secondsLeft > 45" class="mise-submitted" role="status"><Check :size="18" aria-hidden="true" />{{ t('mise.quoteVerified') }}</p>
+              <p v-if="secondsLeft > 45" class="mise-submitted" role="status"><Check :size="18" aria-hidden="true" />{{ t(quote.preparation_only ? 'mise.rechargePendingVerification' : 'mise.quoteVerified') }}</p>
               <dl v-if="quote.account_mask || quote.eligibility_summary" class="mise-review">
                 <div v-if="quote.account_mask"><dt>{{ t('mise.quoteAccount') }}</dt><dd>{{ quote.account_mask }}</dd></div>
                 <div v-if="quote.eligibility_summary"><dt>{{ t('mise.quoteEligibility') }}</dt><dd>{{ quote.eligibility_summary }}</dd></div>
@@ -353,10 +357,10 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
           <div><h3>{{ getLocalizedText(product?.title) }}</h3><p>{{ selectionLabel }}</p></div>
         </div>
         <p class="mise-supplier"><Truck :size="18" />{{ copy('deliveryAfterPayment') }}</p>
-        <div v-if="targetAccount" class="mise-target-account" aria-live="polite">
+        <div v-if="targetAccount || enteredAccount" class="mise-target-account" aria-live="polite">
           <span>{{ t('mise.targetAccount') }}</span>
-          <strong>{{ targetAccount }}</strong>
-          <small>{{ t('mise.targetAccountSource') }}</small>
+          <strong>{{ targetAccount || enteredAccount }}</strong>
+          <small>{{ targetAccount ? t('mise.targetAccountSource') : t('mise.quoteAccount') }}</small>
         </div>
         <template v-if="paymentSummary?.order">
           <p class="mise-order-number">{{ t('payment.orderNo') }}：{{ paymentSummary.order.order_no }}</p>

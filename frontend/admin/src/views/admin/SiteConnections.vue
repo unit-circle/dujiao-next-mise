@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useAdminAuthStore } from "@/stores/auth"
 import UpstreamFunding from "./UpstreamFunding.vue"
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminSiteConnection } from '@/api/types'
@@ -33,6 +33,12 @@ const showModal = ref(false)
 const isEditing = ref(false)
 const editingId = ref<number | null>(null)
 const pingingId = ref<number | null>(null)
+const merchantKey = ref('')
+const cardSecret = ref('')
+const cardAPIKey = ref('')
+const rechargeConfig = reactive({ card_base_url: '', card_api_key: '', card_issue_operation_type: '', offers: [] as { sku: string; title: string; plan_type: string; country: string; card_product_id: string; initial_amount: string; cost_cny: string; enabled: boolean }[] })
+const rechargePlans = ['go', 'plus', 'pro5', 'pro20', 'pro50', 'grok_plus_month', 'grok_premium_month', 'grok_super_month', 'grok_ultra_month', 'grok_plus_year', 'grok_premium_year', 'grok_super_year', 'grok_ultra_year']
+const addRechargeOffer = () => rechargeConfig.offers.push({ sku: '', title: '', plan_type: '', country: '', card_product_id: '', initial_amount: '', cost_cny: '', enabled: false })
 
 const form = reactive({
   name: '',
@@ -48,6 +54,13 @@ const form = reactive({
   price_markup_percent: 0,
   price_rounding_mode: 'none',
   auto_sync_price: 'false',
+})
+watch(() => form.protocol, (protocol, previous) => {
+  if (protocol !== 'merchant_recharge') return
+  if (!form.base_url || (form.base_url === 'https://admin-lm.zdhxylc.shop/api/v1' && previous === 'dujiao-next')) {
+    form.base_url = 'https://admin-lm.zdhxylc.shop/api/v1'
+  }
+  if (!rechargeConfig.card_base_url) rechargeConfig.card_base_url = 'https://card.anysh.cc/api/v1/external'
 })
 const reapplyingId = ref<number | null>(null)
 
@@ -157,6 +170,10 @@ const changePageSize = (size: number) => {
 }
 
 const resetForm = () => {
+  merchantKey.value = ''
+  cardSecret.value = ''
+  cardAPIKey.value = ''
+  Object.assign(rechargeConfig, { card_base_url: '', card_api_key: '', card_issue_operation_type: '', offers: [] })
   Object.assign(form, {
     name: '',
     base_url: '',
@@ -184,6 +201,10 @@ const openCreateModal = () => {
 }
 
 const openEditModal = (conn: AdminSiteConnection) => {
+  resetForm()
+  if (conn.recharge_config) {
+    Object.assign(rechargeConfig, JSON.parse(JSON.stringify(conn.recharge_config)))
+  }
   isEditing.value = true
   editingId.value = conn.id
   Object.assign(form, {
@@ -219,6 +240,10 @@ const openEditModal = (conn: AdminSiteConnection) => {
 
 const closeModal = () => {
   showModal.value = false
+  merchantKey.value = ''
+  cardSecret.value = ''
+  cardAPIKey.value = ''
+  form.api_secret = ''
   clearErrors()
 }
 
@@ -227,11 +252,13 @@ const buildPayload = () => {
     .split(',')
     .map((s: string) => Number(s.trim()))
     .filter((n: number) => !Number.isNaN(n) && n > 0)
+  const hasRechargeCredentialUpdate = Boolean(merchantKey.value.trim() && cardAPIKey.value.trim() && cardSecret.value.trim())
   return {
     name: form.name,
     base_url: form.base_url,
     api_key: form.api_key,
-    api_secret: form.api_secret,
+    api_secret: form.protocol === 'merchant_recharge' ? (hasRechargeCredentialUpdate ? JSON.stringify({ merchant_api_key: merchantKey.value.trim(), card_api_key: cardAPIKey.value.trim(), card_secret: cardSecret.value.trim() }) : '') : form.api_secret,
+    ...(form.protocol === 'merchant_recharge' ? { recharge_config: { ...JSON.parse(JSON.stringify(rechargeConfig)), card_api_key: hasRechargeCredentialUpdate ? '' : rechargeConfig.card_api_key } } : {}),
     protocol: form.protocol,
     callback_url: form.callback_url,
     retry_max: Number(form.retry_max) || 3,
@@ -274,6 +301,17 @@ const pricingKey = (p: ReturnType<typeof buildPayload>) =>
   JSON.stringify([p.exchange_rate, p.price_markup_percent, p.price_rounding_mode, p.category_markups])
 
 const handleSubmit = async () => {
+  if (form.protocol === 'merchant_recharge') {
+    if (!form.api_key.trim()) form.api_key = 'merchant_recharge'
+    const merchantProvided = Boolean(merchantKey.value.trim())
+    const secretProvided = Boolean(cardSecret.value.trim())
+    const cardKeyProvided = Boolean(cardAPIKey.value.trim())
+    const credentialCount = [merchantProvided, secretProvided, cardKeyProvided].filter(Boolean).length
+    if ((!isEditing.value && credentialCount !== 3) || (isEditing.value && credentialCount !== 0 && credentialCount !== 3)) {
+      notifyError(t('rechargeConfig.secretPair'))
+      return
+    }
+  }
   if (form.protocol === "misebako" && !form.api_key.trim()) form.api_key = "misebako"
   if (!validate({ ...form } as Record<string, unknown>)) return
   try {
@@ -504,16 +542,17 @@ onMounted(() => {
               <p v-if="errors.name" class="text-xs text-destructive mt-1">{{ errors.name }}</p>
             </div>
             <div class="md:col-span-2">
-              <label class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ t('siteConnections.form.baseUrl') }}</label>
-              <Input v-model="form.base_url" required :placeholder="t('siteConnections.form.baseUrlPlaceholder')" />
+              <label class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ form.protocol === 'merchant_recharge' ? t('rechargeConfig.merchantBaseUrl') : t('siteConnections.form.baseUrl') }}</label>
+              <Input v-model="form.base_url" required :placeholder="form.protocol === 'merchant_recharge' ? 'https://admin-lm.zdhxylc.shop/api/v1' : t('siteConnections.form.baseUrlPlaceholder')" />
+              <p v-if="form.protocol === 'merchant_recharge'" class="mt-1 text-xs text-muted-foreground">{{ t('rechargeConfig.merchantBaseUrlHint') }}</p>
               <p v-if="errors.base_url" class="text-xs text-destructive mt-1">{{ errors.base_url }}</p>
             </div>
-            <div>
+            <div v-if="form.protocol !== 'merchant_recharge'">
               <label class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ t('siteConnections.form.apiKey') }}</label>
               <Input v-model="form.api_key" :placeholder="t('siteConnections.form.apiKeyPlaceholder')" />
               <p v-if="errors.api_key" class="text-xs text-destructive mt-1">{{ errors.api_key }}</p>
             </div>
-            <div>
+            <div v-if="form.protocol !== 'merchant_recharge'">
               <label class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ t('siteConnections.form.apiSecret') }}</label>
               <Input v-model="form.api_secret" type="password" :placeholder="t('siteConnections.form.apiSecretPlaceholder')" />
               <p v-if="form.protocol === 'misebako'" class="mt-2 text-xs text-muted-foreground">{{ t('miseConnectionHelp') }}</p>
@@ -527,6 +566,7 @@ onMounted(() => {
                 <SelectContent>
                   <SelectItem value="dujiao-next">dujiao-next</SelectItem>
                   <SelectItem value="misebako">Misebako</SelectItem>
+                  <SelectItem value="merchant_recharge">{{ t('rechargeConfig.protocol') }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -543,6 +583,34 @@ onMounted(() => {
               <Input v-model="form.retry_intervals" placeholder="30,60,120" />
             </div>
           </div>
+
+          <section v-if="form.protocol === 'merchant_recharge'" class="space-y-4 border-t pt-4">
+            <h3 class="font-medium">{{ t('rechargeConfig.merchantSection') }}</h3>
+            <p class="text-sm text-muted-foreground">{{ t('rechargeConfig.merchantKeyHint') }}</p>
+            <label class="block space-y-2 text-sm">{{ t('rechargeConfig.merchantKey') }}<Input v-model="merchantKey" type="password" autocomplete="new-password" placeholder="API Key" /></label>
+            <h3 class="pt-2 font-medium">{{ t('rechargeConfig.cardSection') }}</h3>
+            <p class="text-sm text-muted-foreground">{{ t('rechargeConfig.cardKeyHint') }}</p>
+            <p class="text-sm text-muted-foreground">{{ t('rechargeConfig.secretPair') }}</p>
+            <div class="grid gap-4 md:grid-cols-2">
+              <label class="space-y-2 text-sm">{{ t('rechargeConfig.cardSecret') }}<Input v-model="cardSecret" type="password" autocomplete="new-password" /></label>
+              <label class="space-y-2 text-sm">{{ t('rechargeConfig.cardUrl') }}<Input v-model="rechargeConfig.card_base_url" type="url" /></label>
+              <label class="space-y-2 text-sm">{{ t('rechargeConfig.cardKey') }}<Input v-model="cardAPIKey" autocomplete="off" :placeholder="isEditing && rechargeConfig.card_api_key ? '已保存；替换密钥时重新填写' : 'cat_live_...'" /></label>
+            </div>
+            <label class="block space-y-2 text-sm">{{ t('rechargeConfig.operationType') }}<Input v-model="rechargeConfig.card_issue_operation_type" :required="rechargeConfig.offers.some(offer => offer.enabled)" /></label>
+            <p class="text-sm text-muted-foreground">{{ t('rechargeConfig.offersHint') }}</p>
+            <fieldset v-for="(offer, index) in rechargeConfig.offers" :key="index" class="grid gap-3 rounded border p-4 md:grid-cols-2">
+              <label class="space-y-1 text-sm">{{ t('rechargeConfig.sku') }}<Input v-model="offer.sku" required pattern="merchant-[a-z0-9][a-z0-9-]{0,80}-code" /></label>
+              <label class="space-y-1 text-sm">{{ t('rechargeConfig.title') }}<Input v-model="offer.title" required maxlength="120" /></label>
+              <label class="space-y-1 text-sm">{{ t('rechargeConfig.plan') }}<select v-model="offer.plan_type" required class="h-9 w-full rounded border bg-background px-3"><option value="" disabled>{{ t('rechargeConfig.choosePlan') }}</option><option v-for="plan in rechargePlans" :key="plan" :value="plan">{{ plan }}</option></select></label>
+              <label class="space-y-1 text-sm">{{ t('rechargeConfig.country') }}<Input v-model="offer.country" required pattern="[A-Z]{2}" maxlength="2" /></label>
+              <label class="space-y-1 text-sm md:col-span-2">{{ t('rechargeConfig.cardProduct') }}<Input v-model="offer.card_product_id" required /></label>
+              <label class="space-y-1 text-sm">{{ t('rechargeConfig.amount') }}<Input v-model="offer.initial_amount" required pattern="(0|[1-9][0-9]{0,9})\.[0-9]{2}" inputmode="decimal" /></label>
+              <label class="space-y-1 text-sm">{{ t('rechargeConfig.cost') }}<Input v-model="offer.cost_cny" required pattern="(0|[1-9][0-9]{0,9})\.[0-9]{2}" inputmode="decimal" /></label>
+              <label class="flex items-center gap-2 text-sm"><input v-model="offer.enabled" type="checkbox" />{{ t('rechargeConfig.enabled') }}</label>
+              <Button type="button" variant="outline" @click="rechargeConfig.offers.splice(index, 1)">{{ t('admin.common.delete') }}</Button>
+            </fieldset>
+            <Button type="button" variant="outline" :disabled="rechargeConfig.offers.length >= 200" @click="addRechargeOffer">{{ t('rechargeConfig.add') }}</Button>
+          </section>
 
           <div class="border-t border-border pt-4">
             <h3 class="mb-3 text-sm font-medium text-foreground">{{ t('siteConnections.form.markupSection') }}</h3>

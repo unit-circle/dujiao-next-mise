@@ -14,6 +14,43 @@ import (
 	"gorm.io/gorm"
 )
 
+// CompareSupplierRef atomically advances one durable operation snapshot.
+func (r *Store) CompareSupplierRef(connectionID uint, kind, key, old, next string) (bool, error) {
+	q := r.db.Model(&siteconnectiondomain.ExternalRef{}).Where("connection_id = ? AND kind = ? AND lookup_key = ? AND value = ?", connectionID, kind, key, old).Update("value", next)
+	return q.RowsAffected == 1, q.Error
+}
+
+func (r *Store) DeleteSupplierRef(connectionID uint, kind, key string) error {
+	return r.db.Where("connection_id = ? AND kind = ? AND lookup_key = ?", connectionID, kind, key).Delete(&siteconnectiondomain.ExternalRef{}).Error
+}
+
+func (r *Store) CleanupRechargeCredentials(connectionID uint, now time.Time) error {
+	var rows []siteconnectiondomain.ExternalRef
+	if err := r.db.Where("connection_id = ? AND kind = ?", connectionID, "recharge_expiry").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		expiry, err := time.Parse(time.RFC3339, row.Value)
+		if err != nil || expiry.After(now) {
+			continue
+		}
+		err = r.db.Transaction(func(tx *gorm.DB) error {
+			var n int64
+			if err := tx.Model(&siteconnectiondomain.ExternalRef{}).Where("connection_id = ? AND kind = ? AND lookup_key = ?", connectionID, "bound_quote", row.LookupKey).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				return nil
+			}
+			return tx.Where("connection_id = ? AND lookup_key = ? AND kind IN ?", connectionID, row.LookupKey, []string{"recharge_secret", "recharge_expiry", "recharge_preparation"}).Delete(&siteconnectiondomain.ExternalRef{}).Error
+		})
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
 // Store 是 SiteConnection 的 GORM 持久化实现。
 type Store struct {
 	db *gorm.DB

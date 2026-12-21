@@ -1,18 +1,76 @@
 package siteconnection_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	siteconnectionapp "github.com/dujiao-next/internal/modules/siteconnection/application"
 	siteconnectioncontract "github.com/dujiao-next/internal/modules/siteconnection/contract"
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/crypto"
 
 	"github.com/shopspring/decimal"
 )
+
+func TestValidateRechargeConnectionRequiresSeparatedCredentials(t *testing.T) {
+	config := jsonmap.JSON{"card_base_url": "https://card.anysh.cc/api/v1/external", "card_issue_operation_type": "ISSUE", "offers": []any{}}
+	valid, _ := json.Marshal(map[string]string{"merchant_api_key": "merchant-test-key", "card_api_key": "cat_live_test-key", "card_secret": "card-test-secret"})
+	if err := siteconnectionapp.ValidateRechargeConnection(config, string(valid)); err != nil {
+		t.Fatalf("valid separated credentials rejected: %v", err)
+	}
+	for _, tc := range []struct{ name, secret string }{
+		{"missing merchant key", `{"card_api_key":"cat_live_test-key","card_secret":"card-test-secret"}`},
+		{"missing card key", `{"merchant_api_key":"merchant-test-key","card_secret":"card-test-secret"}`},
+		{"missing card secret", `{"merchant_api_key":"merchant-test-key","card_api_key":"cat_live_test-key"}`},
+		{"malformed credentials", `{"merchant_api_key":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := siteconnectionapp.ValidateRechargeConnection(config, tc.secret); err != siteconnectioncontract.ErrInvalid {
+				t.Fatalf("expected invalid config, got %v", err)
+			}
+		})
+	}
+	legacy := jsonmap.JSON{"card_base_url": "https://card.anysh.cc/api/v1/external", "card_api_key": "legacy-card-key", "card_issue_operation_type": "ISSUE", "offers": []any{}}
+	if err := siteconnectionapp.ValidateRechargeConnection(legacy, `{"merchant_api_key":"merchant-test-key","card_secret":"card-test-secret"}`); err != nil {
+		t.Fatalf("legacy card key was not accepted: %v", err)
+	}
+}
+
+func TestSiteConnectionUpdateMigratesLegacyCardKeyIntoEncryptedSecret(t *testing.T) {
+	key := crypto.DeriveKey("test-secret-key")
+	legacySecret := `{"merchant_api_key":"merchant-test-key","card_secret":"card-test-secret"}`
+	encrypted, err := crypto.Encrypt(key, legacySecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &siteConnectionRepoStub{conn: &siteconnectiondomain.Connection{
+		ID: 9, Name: "recharge", BaseURL: "https://admin-lm.zdhxylc.shop/api/v1", ApiKey: "merchant_recharge",
+		ApiSecret: encrypted, Protocol: "merchant_recharge",
+		RechargeConfig: jsonmap.JSON{"card_base_url": "https://card.anysh.cc/api/v1/external", "card_api_key": "legacy-card-key", "card_issue_operation_type": "ISSUE", "offers": []any{}},
+	}}
+	svc := siteconnectionapp.NewService(repo, "test-secret-key", t.TempDir())
+	if _, err := svc.Update(9, siteconnectionapp.UpdateInput{Name: "renamed"}); err != nil {
+		t.Fatalf("legacy update failed: %v", err)
+	}
+	if _, ok := repo.conn.RechargeConfig["card_api_key"]; ok {
+		t.Fatal("legacy card key remains in plain JSON config")
+	}
+	decrypted, err := crypto.Decrypt(key, repo.conn.ApiSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secrets map[string]string
+	if err := json.Unmarshal([]byte(decrypted), &secrets); err != nil {
+		t.Fatal(err)
+	}
+	if secrets["merchant_api_key"] != "merchant-test-key" || secrets["card_api_key"] != "legacy-card-key" || secrets["card_secret"] != "card-test-secret" {
+		t.Fatalf("credential domains were remapped incorrectly: %#v", secrets)
+	}
+}
 
 func TestSiteConnectionServicePingReturnsAdapterCreationError(t *testing.T) {
 	appSecretKey := "test-secret-key"

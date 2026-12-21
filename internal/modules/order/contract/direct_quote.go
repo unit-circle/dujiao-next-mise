@@ -32,14 +32,15 @@ type QuoteFieldCondition struct {
 	Value string `json:"value"`
 }
 type DirectTarget struct {
-	CodexPricing *misequote.CodexPricing `json:"codex_pricing,omitempty"`
-	CodexCredits int                     `json:"codex_credits_quantity,omitempty"`
-	ConnectionID uint                    `json:"connection_id"`
-	ProductID    uint                    `json:"product_id"`
-	SKUID        uint                    `json:"sku_id"`
-	SKU          string                  `json:"sku"`
-	Retail       string                  `json:"retail"`
-	Fields       []QuoteField            `json:"fields"`
+	PreparationOnly bool                    `json:"preparation_only,omitempty"`
+	CodexPricing    *misequote.CodexPricing `json:"codex_pricing,omitempty"`
+	CodexCredits    int                     `json:"codex_credits_quantity,omitempty"`
+	ConnectionID    uint                    `json:"connection_id"`
+	ProductID       uint                    `json:"product_id"`
+	SKUID           uint                    `json:"sku_id"`
+	SKU             string                  `json:"sku"`
+	Retail          string                  `json:"retail"`
+	Fields          []QuoteField            `json:"fields"`
 }
 type DirectQuoteInput struct {
 	CouponCode    string            `json:"coupon_code,omitempty"`
@@ -50,6 +51,7 @@ type DirectQuoteInput struct {
 	Consent       bool              `json:"consent"`
 }
 type DirectQuoteResult struct {
+	PreparationOnly    bool      `json:"preparation_only,omitempty"`
 	OriginalAmount     string    `json:"original_amount,omitempty"`
 	DiscountAmount     string    `json:"discount_amount,omitempty"`
 	SKU                string    `json:"sku,omitempty"`

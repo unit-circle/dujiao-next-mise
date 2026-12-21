@@ -189,7 +189,8 @@
       "WAITING": "交付处理中",
       "DELIVERED": "交付已完成",
       "RELEASED": "订单已关闭，退款进度请查看订单详情。",
-      "REFUNDED": "订单已关闭，退款进度请查看订单详情。"
+      "REFUNDED": "订单已关闭，退款进度请查看订单详情。",
+      "pending_verification": "待核验"
     },
     "plusTier": "升级至 Plus",
     "upgradeProTier": "升级至 Pro {tier}",
@@ -206,7 +207,13 @@
     "infoSubmitted": "交付信息已提交，无需重复填写。",
     "paymentComplete": "付款成功",
     "paymentCompleteHint": "已确认付款，正在处理交付。",
-    "viewOrder": "查看订单"
+    "viewOrder": "查看订单",
+    "rechargePendingVerification": "已准备订单，账号待核验。当前价格来自套餐配置，支付后核验账号并执行充值。",
+    "rechargeIntro": "选择的套餐和国家来自商户配置。请提交完整 Session JSON；Grok 请提交包含 sso 与 sso_rw 的完整 Cookie JSON。支付后执行核验与充值。",
+    "rechargePrepare": "准备充值订单",
+    "rechargeSession": "完整 Session / Grok Cookie JSON",
+    "rechargeCredentialHint": "ChatGPT：粘贴完整 Session JSON。Grok：粘贴包含 sso 和 sso_rw 的完整 Cookie JSON。输入仅用于本次充值，不保存到浏览器。",
+    "rechargeOnlyDirect": "此套餐提供账号直充"
   },
   "common": {
     "siteName": "Dujiao-Next",

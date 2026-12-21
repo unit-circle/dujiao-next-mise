@@ -436,8 +436,9 @@ const (
 
 // 对接协议类型常量
 const (
-	ConnectionProtocolDujiaoNext = "dujiao-next"
-	ConnectionProtocolMisebako   = "misebako"
+	ConnectionProtocolDujiaoNext       = "dujiao-next"
+	ConnectionProtocolMisebako         = "misebako"
+	ConnectionProtocolMerchantRecharge = "merchant_recharge"
 )
 
 // API 凭证状态常量

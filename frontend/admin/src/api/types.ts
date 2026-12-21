@@ -590,6 +590,7 @@ export interface AdminUserLoginLog {
 
 // --- SiteConnection ---
 export interface AdminSiteConnection {
+  recharge_config?: { card_base_url: string; card_api_key: string; card_issue_operation_type?: string; offers: { sku: string; title: string; plan_type: string; country: string; card_product_id: string; initial_amount: string; cost_cny: string; enabled: boolean }[] }
   id: number
   name: string
   type: string
