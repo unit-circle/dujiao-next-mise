@@ -18,6 +18,7 @@ type Config struct {
 	CardBaseURL            string  `json:"card_base_url"`
 	CardAPIKey             string  `json:"card_api_key"`
 	CardIssueOperationType string  `json:"card_issue_operation_type"`
+	VerifyURL              string  `json:"verify_url"`
 	Offers                 []Offer `json:"offers"`
 }
 type Offer struct {
@@ -56,6 +57,9 @@ func Parse(raw jsonmap.JSON) (Config, error) {
 		return c, ErrConfig
 	}
 	if c.CardBaseURL != "" && !HTTPSBase(c.CardBaseURL) {
+		return c, ErrConfig
+	}
+	if c.VerifyURL != "" && !HTTPSBase(c.VerifyURL) {
 		return c, ErrConfig
 	}
 	seen := map[string]bool{}

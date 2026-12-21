@@ -8,6 +8,7 @@ import (
 	domain "github.com/dujiao-next/internal/modules/siteconnection/domain"
 	"github.com/dujiao-next/internal/platform/cardapi"
 	"github.com/dujiao-next/internal/platform/merchantapi"
+	"github.com/dujiao-next/internal/platform/sessionverify"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/misequote"
 	"github.com/dujiao-next/internal/shared/recharge"
@@ -31,6 +32,7 @@ type MerchantRechargeAdapter struct {
 	config     recharge.Config
 	merchant   *merchantapi.Client
 	cards      *cardapi.Client
+	verify     *sessionverify.Client
 }
 type RechargePreparation struct {
 	Quote misequote.Quote `json:"quote"`
@@ -66,7 +68,14 @@ func NewMerchantRechargeAdapter(c *domain.Connection, uploads string, refs Suppl
 	if e != nil {
 		return nil, e
 	}
-	return &MerchantRechargeAdapter{connection: c.ID, refs: r, key: key, config: cfg, merchant: m, cards: cards}, nil
+	var verify *sessionverify.Client
+	if cfg.VerifyURL != "" {
+		verify, e = sessionverify.NewClient(cfg.VerifyURL, nil)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return &MerchantRechargeAdapter{connection: c.ID, refs: r, key: key, config: cfg, merchant: m, cards: cards, verify: verify}, nil
 }
 func (m *MerchantRechargeAdapter) Ping(ctx context.Context) (*PingResult, error) {
 	w, e := m.cards.GetWallet(ctx)
@@ -123,6 +132,15 @@ func (m *MerchantRechargeAdapter) Prepare(sku string, inputs map[string]string) 
 	var token map[string]json.RawMessage
 	if len(raw) == 0 || len(raw) > 128*1024 || json.Unmarshal([]byte(raw), &token) != nil || len(token) == 0 {
 		return "", time.Time{}, errors.New("invalid recharge credentials")
+	}
+	if m.verify != nil {
+		v, e := m.verify.Verify(context.Background(), json.RawMessage(raw), sku)
+		if e != nil || v == nil || !v.OK || strings.TrimSpace(v.Email) == "" {
+			return "", time.Time{}, errors.New("invalid recharge credentials")
+		}
+		if v.Plan != "" && !strings.EqualFold(v.Plan, o.PlanType) {
+			return "", time.Time{}, errors.New("session plan does not match offer")
+		}
 	}
 	if strings.HasPrefix(o.PlanType, "grok_") {
 		var s string

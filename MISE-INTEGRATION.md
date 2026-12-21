@@ -135,6 +135,33 @@
 
 可选的微信群文章使用 `wechat-group`；填写自己维护的群码、有效期和联系渠道。页面兼容 `/help/wechat-group` 到 `/blog/wechat-group` 的跳转。没有群时移除相关页脚入口，不要使用别人的群码、客服或退款承诺。
 
+## 会话校验网关（session verify）
+
+直接交付商品在创建报价时会先调用运营者配置的 `verify_url` 校验用户提交的 session。该字段写在连接的 `recharge_config` JSON 顶层，必须是 HTTPS 地址（不允许 userinfo、query、fragment）。
+
+请求为 `POST {verify_url}`，`Content-Type: application/json`，body 为：
+
+```json
+{"session": <用户提交的原始 session JSON>, "sku": "<offer SKU>"}
+```
+
+期望响应 `200 OK`，body：
+
+```json
+{"ok": true, "email": "user@example.com", "plan": "plus"}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `ok` | 是 | `true` 才放行；其他值一律拒绝 |
+| `email` | 是 | 非空字符串，校验通过即接受，不再与用户资料比对 |
+| `plan` | 否 | 返回时必须与 `offer.plan_type` 相同（大小写不敏感）；为空则跳过档位校验 |
+| `error` | 否 | 失败原因，仅写日志，不返回给前端 |
+
+校验失败（HTTP 非 200、JSON 非法、`ok` 非 true、`email` 为空、`plan` 不匹配）一律返回 `invalid recharge credentials`，前端按现有错误路径展示，不进入报价/订单流程。未配置 `verify_url` 时不启用校验，保持原行为。
+
+该网关由运营者自行部署，典型实现是把 session 转发到 `chatgpt.com/api/auth/session` 与订阅查询接口，提取 `user.email` 与档位后返回上述结构。不要在网关返回中带 accessToken 或其他敏感字段。
+
 ## 直接交付流程与资料处理
 
 浏览器只在本次表单内存中保存交付输入。报价成功后清空原始 JSON；目标邮箱如可从本次输入安全提取，仅在当前报价/订单视图中显示，并明确来自本次提交资料。它不代表供应商认证了该邮箱，供应商返回的核查状态和掩码标识单独显示。
