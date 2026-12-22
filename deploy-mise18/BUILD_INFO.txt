@@ -1,0 +1,6 @@
+﻿v1.6.1+mise.18
+commit a1c486c
+build: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+sha256: 24C493DA1D4C7733C66DD1EED6C23BBA6DE1E7B88FA4D647A83563AE8D1823D7
+binary: dujiao-next-linux-amd64 (ELF, 95,943,430 bytes)
+features: merchant_recharge protocol, card pool funding, direct quote preparation, merchant API + card API clients

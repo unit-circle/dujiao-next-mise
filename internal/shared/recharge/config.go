@@ -83,7 +83,14 @@ func Parse(raw jsonmap.JSON) (Config, error) {
 func ValidateConfig(raw jsonmap.JSON) error { _, e := Parse(raw); return e }
 func HTTPSBase(raw string) bool {
 	u, e := url.Parse(raw)
-	return e == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	// Allow plain HTTP only for loopback verification gateways.
+	return u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")
 }
 func PositiveAmount(s string) bool {
 	if !amountPattern.MatchString(s) {

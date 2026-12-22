@@ -1,0 +1,6 @@
+﻿v1.6.1+mise.19
+commit 53dc433
+build: 2026-12-22 05:05
+sha256: 1C36334A4E2F593F953B2E803F0446FD4DB796565E962296EA1B493BFB9C8ECA
+binary: dujiao-next-linux-amd64 (ELF, 95,957,392 bytes)
+features: merchant_recharge protocol, card pool funding, direct quote preparation, merchant API + card API clients, session verification gateway
