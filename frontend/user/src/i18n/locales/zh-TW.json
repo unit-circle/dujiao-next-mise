@@ -213,7 +213,14 @@
     "rechargePrepare": "準備充值訂單",
     "rechargeSession": "完整 Session / Grok Cookie JSON",
     "rechargeCredentialHint": "ChatGPT：貼上完整 Session JSON。Grok：貼上包含 sso 和 sso_rw 的完整 Cookie JSON。輸入僅用於本次充值，不儲存到瀏覽器。",
-    "rechargeOnlyDirect": "此套餐提供帳號直充"
+    "rechargeOnlyDirect": "此套餐提供帳號直充",
+    "queueAdd": "加入合併支付",
+    "queueTitle": "合併支付佇列（{count}/{max}）",
+    "queuePay": "合併支付 {count} 筆",
+    "queueRemove": "移出佇列",
+    "queueFull": "佇列最多保存 {max} 條報價",
+    "queueDuplicate": "這條報價已在佇列中",
+    "queueExpired": "報價已過期，無法加入佇列"
   },
   "common": {
     "siteName": "Dujiao-Next",

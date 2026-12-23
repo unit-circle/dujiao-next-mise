@@ -317,4 +317,49 @@ func (s *DirectQuoteService) Order(ctx context.Context, userID uint, ticket, cli
 	return s.orders.CreateMiseOrder(binding, clientIP)
 }
 
+// OrderBatch resolves every ticket to a verified binding and creates one
+// parent order with one child per ticket. All tickets must belong to the
+// same user and account team; mixed teams are rejected before any write.
+func (s *DirectQuoteService) OrderBatch(ctx context.Context, userID uint, tickets []string, clientIP string) (*orderdomain.Order, error) {
+	if len(tickets) == 0 || len(tickets) > 10 {
+		return nil, ErrDirectQuote
+	}
+	seen := map[string]bool{}
+	bindings := make([]misequote.Binding, 0, len(tickets))
+	var accountTeamID uint
+	for _, ticket := range tickets {
+		if seen[ticket] {
+			return nil, ErrDirectQuote
+		}
+		seen[ticket] = true
+		claims, status, err := s.read(ctx, userID, ticket)
+		if err != nil {
+			return nil, err
+		}
+		q := status.Quote
+		if status.Status != "quoted" || q == nil || !q.ExpiresAt.After(time.Now().Add(45*time.Second)) {
+			return nil, ErrDirectQuote
+		}
+		price, err := directRetail(claims.Target, *q)
+		if err != nil {
+			return nil, err
+		}
+		target := claims.Target
+		target.Retail = price
+		binding, err := s.gateway.Bind(target, userID, *q)
+		if err != nil {
+			return nil, err
+		}
+		if len(bindings) == 0 {
+			accountTeamID = claims.AccountTeamID
+		} else if claims.AccountTeamID != accountTeamID {
+			return nil, teamcontract.ErrConflict
+		}
+		binding.AccountTeamID = claims.AccountTeamID
+		binding.CouponCode = ""
+		bindings = append(bindings, binding)
+	}
+	return s.orders.CreateMiseBatchOrder(bindings, clientIP)
+}
+
 func (s *DirectQuoteService) SetTeamAccess(teams teamcontract.PurchaseAccess) { s.teams = teams }

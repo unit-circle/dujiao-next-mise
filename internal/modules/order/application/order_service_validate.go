@@ -29,6 +29,9 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	if input.MiseBinding != nil {
 		return s.buildMiseOrder(input)
 	}
+	if len(input.MiseBindings) > 0 {
+		return s.buildMiseBatchOrder(input)
+	}
 	if len(input.Items) == 0 {
 		return nil, ErrInvalidOrderItem
 	}
@@ -560,6 +563,15 @@ func buildChildOrderNo(parentOrderNo string, seq int) string {
 		return parentOrderNo
 	}
 	return fmt.Sprintf("%s-%02d", parentOrderNo, seq)
+}
+
+// childOrderNo prefers a fixed per-binding order number (batch mise orders)
+// and otherwise falls back to the sequential child number.
+func childOrderNo(parentOrderNo string, plan childOrderPlan, seq int) string {
+	if plan.FixedOrderNo != "" {
+		return plan.FixedOrderNo
+	}
+	return buildChildOrderNo(parentOrderNo, seq)
 }
 
 // FillOrderItemsFromChildren 从子订单聚合订单项（用于响应兼容）

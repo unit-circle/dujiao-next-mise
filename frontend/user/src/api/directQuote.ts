@@ -29,4 +29,5 @@ export const directQuoteAPI = {
     userApi.post('/direct-quotes', input, { silentBusinessError: true }),
   status: (ticket: string) => userApi.get(`/direct-quotes/${encodeURIComponent(ticket)}`, { silentBusinessError: true }),
   order: (ticket: string) => userApi.post(`/direct-quotes/${encodeURIComponent(ticket)}/order`, {}, { silentBusinessError: true }),
+  orderBatch: (tickets: string[]) => userApi.post('/direct-quotes/batch-order', { tickets }, { silentBusinessError: true }),
 }

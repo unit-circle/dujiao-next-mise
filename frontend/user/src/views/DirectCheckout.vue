@@ -20,6 +20,7 @@ import PaymentAmountBreakdown from '../components/payment/PaymentAmountBreakdown
 import { isMerchantRechargeSku, isMiseCatalogSku, isMiseProduct, isMiseUpgrade, isMiseCodexProduct, MISE_CODEX_CUSTOM_SKU, MISE_CODEX_ANCHOR_SKU, miseCodexQuantity, miseCodexFixedSku, miseCodeSku, miseUpgradeSku, miseUpgradeTier, querySku } from '../utils/miseSelection'
 import { directFieldDefaults, visibleDirectFields, directFieldSubmission, directErrorMessage } from '../utils/directFields'
 import { submittedAccountEmail } from '../utils/submittedAccount'
+import { queueList, queueAdd, queueRemove, queueClear, queueTickets, MISE_QUEUE_MAX, type QueuedQuote } from '../utils/miseQueue'
 
 const { copy } = useCheckoutCopy()
 const deliveryTopNote = computed(() => copy('deliveryTopNote', ''))
@@ -80,6 +81,9 @@ const declineMessage = computed(() => t(declineMessages.get(declineCode.value) |
 const now = ref(Date.now())
 const orderNo = computed(() => querySku(route.query.order_no).trim())
 const paymentSummary = ref<any>(null)
+const queue = ref<QueuedQuote[]>(queueList())
+const queueBusy = ref(false)
+const queueError = ref('')
 const currentStep = computed(() => paymentSummary.value?.paid ? 3 : orderNo.value ? 2 : 1)
 const productImage = computed(() => {
   const images = product.value?.images
@@ -105,6 +109,7 @@ const selectionLabel = computed(() => customCredits.value
   : upgrade.value
   ? upgradeTier.value === 'plus' ? t('mise.plusTier') : t('mise.upgradeProTier', { tier: upgradeTier.value })
   : buildSkuDisplayText({ skuCode: selectedSku.value?.sku_code, specValues: selectedSku.value?.spec_values, locale: app.locale, fallback: t('mise.direct') }))
+const canQueue = computed(() => state.value === 'quoted' && quote.value && secondsLeft.value > 45 && queue.value.length < MISE_QUEUE_MAX)
 const price = computed(() => quote.value ? formatPrice(quote.value.amount, quote.value.currency)
   : customCredits.value ? fixedCreditsSku.value ? formatPrice(fixedCreditsSku.value.price_amount, siteCurrency.value) : t('mise.accountQuote')
   : upgrade.value ? t('mise.accountQuote') : formatPrice(selectedSku.value?.price_amount || product.value?.price_amount, siteCurrency.value))
@@ -121,6 +126,47 @@ function clearTargetAccount() {
   targetAccount.value = ''
   targetAccountOrderNo.value = ''
   targetAccountExpiresAt.value = 0
+}
+function refreshQueue() {
+  queue.value = queueList()
+  queueError.value = ''
+}
+function addToQueue() {
+  if (!quote.value || !ticket.value) return
+  const item: QueuedQuote = {
+    ticket: ticket.value,
+    label: selectionLabel.value,
+    amount: quote.value.amount,
+    currency: quote.value.currency,
+    expiresAt: Date.parse(quote.value.expires_at) || 0,
+    addedAt: Date.now(),
+  }
+  const result = queueAdd(item)
+  refreshQueue()
+  if (!result.ok) {
+    queueError.value = result.reason === 'full'
+      ? t('mise.queueFull', { max: MISE_QUEUE_MAX })
+      : result.reason === 'duplicate' ? t('mise.queueDuplicate') : t('mise.queueExpired')
+  }
+}
+async function payQueue() {
+  const tickets = queueTickets()
+  if (queueBusy.value || tickets.length === 0) return
+  queueBusy.value = true
+  queueError.value = ''
+  try {
+    const response = await directQuoteAPI.orderBatch(tickets)
+    const createdOrderNo = String(response.data.data?.order_no || '').trim()
+    if (!createdOrderNo) throw new Error('Missing order')
+    queueClear()
+    refreshQueue()
+    await router.replace({ path: route.path, query: { sku: skuCode.value, order_no: createdOrderNo } })
+  } catch (failure) {
+    queueError.value = directErrorMessage(failure, t('mise.orderError'))
+    refreshQueue()
+  } finally {
+    queueBusy.value = false
+  }
 }
 function reset(preserveAccountForOrder = '') {
   generation++
@@ -272,6 +318,7 @@ watch([() => team.purchaseTeamID, () => auth.token], () => { if (!orderNo.value)
 watch(orderNo, value => {
   if (targetAccountOrderNo.value && value !== targetAccountOrderNo.value) clearTargetAccount()
 })
+watch(now, () => { queue.value = queueList() })
 watch([now, secondsLeft], ([timestamp, seconds]) => {
   if ((targetAccountExpiresAt.value > 0 && timestamp >= targetAccountExpiresAt.value) || (!orderNo.value && quote.value && seconds <= 45)) clearTargetAccount()
 })
@@ -339,12 +386,30 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
               </dl>
               <strong class="mise-price">{{ formatPrice(quote.amount, quote.currency) }}</strong>
               <p>{{ secondsLeft > 45 ? t('mise.validFor', { seconds: secondsLeft }) : t('mise.expired') }}</p>
-              <button type="button" class="mise-primary" :disabled="busy || secondsLeft <= 45" @click="confirmOrder">{{ busy ? t('common.loading') : copy('confirmPay') }}</button>
+              <div class="mise-order-actions">
+                <button type="button" class="mise-primary" :disabled="busy || secondsLeft <= 45" @click="confirmOrder">{{ busy ? t('common.loading') : copy('confirmPay') }}</button>
+                <button type="button" class="mise-secondary" :disabled="!canQueue || busy" @click="addToQueue">{{ t('mise.queueAdd') }}</button>
+              </div>
               <button v-if="secondsLeft <= 45" type="button" class="mise-secondary" @click="reset()">{{ t('mise.retry') }}</button>
               <button v-else type="button" class="mise-secondary" :disabled="busy" @click="reset()">{{ t('mise.changeAccount') }}</button>
             </div>
             <div v-else-if="state === 'declined' || state === 'expired'" class="mise-quote-actions"><div role="alert"><strong v-if="state === 'declined'">{{ t('mise.quoteRejected') }}</strong><p>{{ state === 'declined' ? declineMessage : t('mise.expired') }}</p></div><button type="button" class="mise-secondary" @click="reset()">{{ t('mise.retry') }}</button></div>
           </template>
+          <section v-if="!orderNo && queue.length" class="mise-queue" :aria-label="t('mise.queueTitle')">
+            <header class="mise-queue-head">
+              <h3>{{ t('mise.queueTitle', { count: queue.length, max: MISE_QUEUE_MAX }) }}</h3>
+              <button type="button" class="mise-secondary mise-queue-pay" :disabled="queueBusy || queue.length === 0" @click="payQueue">{{ queueBusy ? t('common.loading') : t('mise.queuePay', { count: queue.length }) }}</button>
+            </header>
+            <ul class="mise-queue-list">
+              <li v-for="item in queue" :key="item.ticket" class="mise-queue-item">
+                <span class="mise-queue-label">{{ item.label }}</span>
+                <span class="mise-queue-amount">{{ formatPrice(item.amount, item.currency) }}</span>
+                <span class="mise-queue-time">{{ t('mise.validFor', { seconds: Math.max(0, Math.floor((item.expiresAt - now) / 1000)) }) }}</span>
+                <button type="button" class="mise-queue-remove" :aria-label="t('mise.queueRemove')" @click="queueRemove(item.ticket); refreshQueue()">×</button>
+              </li>
+            </ul>
+            <p v-if="queueError" class="mise-error" role="alert">{{ queueError }}</p>
+          </section>
         </section>
         <div v-if="orderNo" class="mise-form-card">
           <MisePaymentPanel :key="orderNo" @summary="paymentSummary = $event" />
@@ -390,4 +455,6 @@ onUnmounted(() => { reset(); clearInterval(clockTimer) })
 .mise-checkout-left{display:flex;flex-direction:column;gap:24px;min-width:0}.mise-steps{display:flex;gap:24px;list-style:none;padding:0 0 28px;margin:0 0 28px;border-bottom:1px solid #dee2e6}.mise-steps li{display:flex;align-items:center;gap:10px;color:var(--ui-text-muted);font-weight:600;font-size:14px}.mise-steps li>span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ui-bg-page);border:1px solid #dee2e6}.mise-steps .active{color:#1971c2}.mise-steps .active>span{background:#1971c2;border-color:#1971c2;color:white}.mise-steps .completed{color:#087f5b}.mise-steps .completed>span{background:#c3fae8;border-color:#c3fae8}.mise-submitted{display:flex;align-items:center;gap:9px;color:#087f5b;font-size:14px;line-height:1.6;margin:14px 0}.mise-summary{position:sticky;top:89px}.mise-summary-product{display:flex;gap:16px;align-items:center;margin-bottom:22px}.mise-summary-product>div{min-width:0}.mise-summary-product h3{font-size:18px!important;margin-bottom:8px!important;line-height:1.35}.mise-summary-product p{font-size:14px;color:var(--ui-text-muted)}.mise-summary-image{width:72px;height:72px;flex-shrink:0;object-fit:cover;border-radius:8px;border:1px solid #dee2e6}.mise-order-number{overflow-wrap:anywhere;font-size:13px}.mise-payment-breakdown{margin-top:24px;background:transparent!important;border:0!important;border-top:1px solid #dee2e6!important;border-radius:0!important;padding:22px 0 0!important}.mise-summary-countdown{font-size:13px;font-variant-numeric:tabular-nums}.mise-field :disabled{background:var(--ui-bg-page);opacity:.7}fieldset{min-width:0}@media(max-width:760px){.mise-summary{position:static}.mise-steps{gap:14px;justify-content:space-between}.mise-steps li{font-size:12px;gap:6px}.mise-steps li>span{width:25px;height:25px}}
 .mise-checkout{max-width:1140px;margin:0 auto;padding:89px 16px 64px;color:var(--ui-text-primary);font-size:16px}.mise-back{display:inline-flex;align-items:center;gap:9px;color:#1971c2;margin-bottom:26px}.mise-checkout h1{font-size:36px;line-height:1.2;font-weight:750;letter-spacing:-.025em}.mise-intro{color:var(--ui-text-muted);line-height:1.7;margin:18px 0 30px}.mise-checkout-grid{display:grid;grid-template-columns:7fr 5fr;gap:32px;align-items:start}.mise-checkout-grid>*{min-width:0}.mise-form-card,.mise-summary{border:1px solid #dee2e6;border-radius:10px;background:var(--ui-bg-elevated);padding:30px}.mise-checkout h2{font-size:20px;font-weight:700;margin-bottom:22px}.mise-summary h3{font-size:22px;font-weight:700;margin-bottom:12px}.mise-summary>p{margin-top:14px;color:var(--ui-text-muted)}.mise-supplier{display:flex;gap:10px;align-items:center}.mise-summary-price{border-top:1px solid #dee2e6;margin-top:24px;padding-top:22px;display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}.mise-summary-price strong,.mise-price{font-size:24px;font-weight:700}.mise-field{display:flex;flex-direction:column;gap:8px;margin:20px 0}.mise-field>label{font-weight:600}.mise-field small{color:var(--ui-text-muted);font-weight:400;line-height:1.6;overflow-wrap:anywhere}.mise-field input,.mise-field textarea,.mise-field select{border:1px solid #ced4da;background:var(--ui-bg-page);border-radius:8px;padding:12px;width:100%;min-width:0}.mise-field textarea{resize:vertical;min-height:160px}.mise-consent{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.7;margin:24px 0}.mise-consent input{margin-top:5px;flex-shrink:0}.mise-primary,.mise-secondary{min-height:44px;border-radius:9px;padding:11px 20px;font-weight:600;cursor:pointer}.mise-primary{width:100%;background:#1971c2;color:#fff;border:1px solid #1971c2}.mise-primary:hover:not(:disabled){background:#1864ab}.mise-secondary{background:var(--ui-bg-elevated);border:1px solid #ced4da}.mise-primary:disabled{opacity:.5;cursor:not-allowed}.mise-error{color:#c92a2a;margin:18px 0}.mise-loading{padding:24px 0;color:var(--ui-text-muted)}.mise-quote-actions{display:flex;flex-direction:column;gap:20px}@media(max-width:760px){.mise-checkout{padding:89px 16px 40px}.mise-checkout h1{font-size:28px}.mise-checkout-grid{grid-template-columns:1fr;gap:20px}.mise-form-card,.mise-summary{padding:22px}.mise-summary{grid-row:1}.mise-intro{font-size:15px}.mise-summary-price strong{font-size:21px}}
 .mise-segmented{display:flex;gap:4px;background:var(--ui-bg-page,#f1f3f5);border-radius:9px;padding:5px}.mise-segmented label{position:relative;flex:1;cursor:pointer;text-align:center;border-radius:7px;padding:10px;font-weight:600}.mise-segmented label.selected{background:var(--ui-bg-elevated,#fff);box-shadow:0 2px 4px #0002}.mise-field .mise-segmented input{position:absolute;width:1px;height:1px;opacity:0;padding:0}.mise-segmented label:focus-within{outline:2px solid #1971c2;outline-offset:1px}.mise-verify-row{display:flex;justify-content:flex-end}.mise-primary.mise-verify{width:auto;min-width:108px}
+.mise-order-actions{display:flex;gap:10px}.mise-order-actions .mise-primary{flex:1}.mise-order-actions .mise-secondary{width:auto;white-space:nowrap}
+.mise-queue{margin-top:26px;border-top:1px solid #dee2e6;padding-top:20px}.mise-queue-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.mise-queue-head h3{font-size:16px;font-weight:700;margin:0}.mise-queue-pay{width:auto;white-space:nowrap;padding:9px 16px;font-size:14px}.mise-queue-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}.mise-queue-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px}.mise-queue-label{flex:1;min-width:0;overflow-wrap:anywhere}.mise-queue-amount{font-weight:600;white-space:nowrap}.mise-queue-time{color:var(--ui-text-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}.mise-queue-remove{border:0;background:transparent;color:var(--ui-text-muted);font-size:20px;line-height:1;cursor:pointer;padding:0 4px}.mise-queue-remove:hover{color:#c92a2a}
 </style>

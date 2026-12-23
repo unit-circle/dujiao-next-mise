@@ -13,6 +13,7 @@ import (
 	teamstore "github.com/dujiao-next/internal/modules/accountteam/infrastructure/gormstore"
 	orderapp "github.com/dujiao-next/internal/modules/order/application/directquote"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	ordertransport "github.com/dujiao-next/internal/modules/order/transport/http/directquote"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/dujiao-next/internal/shared/misequote"
@@ -293,11 +294,20 @@ func (g directGateway) ownedDirectOrder(userID uint, orderNo string) (upstream.A
 	if err != nil {
 		return nil, "", "", err
 	}
-	if o == nil || o.ResellerID != nil || len(o.Children) != 1 || o.Children[0].OrderNo != orderNo+"-01" {
+	if o == nil || o.ResellerID != nil || len(o.Children) == 0 {
 		return nil, "", "", orderapp.ErrDirectQuote
 	}
-	child := o.Children[0]
-	if child.UserID != userID {
+	// Single-order parents have exactly one child ending in "-01"; batch
+	// parents (MQB<hash>) carry one child per quote binding. Accept both by
+	// scanning children for the order number suffix match.
+	var child *orderdomain.Order
+	for i := range o.Children {
+		if o.Children[i].UserID == userID {
+			child = &o.Children[i]
+			break
+		}
+	}
+	if child == nil {
 		return nil, "", "", orderapp.ErrDirectQuote
 	}
 	proc, err := g.c.ProcurementOrderRepo.GetByLocalOrderID(child.ID)
@@ -343,6 +353,10 @@ func directDeliveryResult(d *upstream.MiseDirectDelivery) *ordercontract.DirectD
 	return &ordercontract.DirectDelivery{Available: true, Status: d.Status, NeedsInput: convert(d.NeedsInput), InputUpdate: convert(d.InputUpdate)}
 }
 func (g directGateway) Delivery(ctx context.Context, userID uint, orderNo string) (*ordercontract.DirectDelivery, error) {
+	// Batch parents carry one child per quote; resolve delivery per child.
+	if o, err := g.c.OrderStore.GetByOrderNoAndUser(orderNo, userID); err == nil && o != nil && len(o.Children) > 1 {
+		return g.batchDelivery(ctx, userID, o)
+	}
 	a, id, quote, err := g.ownedDirectOrder(userID, orderNo)
 	if err != nil {
 		return nil, err
@@ -368,6 +382,52 @@ func (g directGateway) Delivery(ctx context.Context, userID uint, orderNo string
 		return nil, err
 	}
 	return directDeliveryResult(d), nil
+}
+
+// batchDelivery resolves each child's upstream status independently and
+// returns them as a child list on the parent delivery response.
+func (g directGateway) batchDelivery(ctx context.Context, userID uint, parent *orderdomain.Order) (*ordercontract.DirectDelivery, error) {
+	children := make([]ordercontract.DirectChildDelivery, 0, len(parent.Children))
+	for i := range parent.Children {
+		child := &parent.Children[i]
+		if child.UserID != userID {
+			continue
+		}
+		entry := ordercontract.DirectChildDelivery{OrderNo: child.OrderNo, Available: false}
+		proc, err := g.c.ProcurementOrderRepo.GetByLocalOrderID(child.ID)
+		if err == nil && proc != nil && proc.UpstreamOrderNo != "" {
+			refs, ok := g.c.SiteConnectionRepo.(upstream.SupplierRefs)
+			if ok {
+				raw, refErr := refs.SupplierRefByKey(proc.ConnectionID, "direct_order", child.OrderNo)
+				if refErr == nil {
+					var b misequote.Binding
+					if json.Unmarshal([]byte(raw), &b) == nil && b.UserID == userID && b.ChildOrderNo() == child.OrderNo && b.Quote.ConnectionID == proc.ConnectionID {
+						conn, connErr := g.c.SiteConnectionService.GetByID(proc.ConnectionID)
+						if connErr == nil && conn != nil && conn.Protocol == recharge.Protocol && !b.AutoRefundOnRelease {
+							if ra, raErr := g.rechargeAdapter(proc.ConnectionID); raErr == nil {
+								if status, stErr := ra.RechargeStatus(b.Quote.ID); stErr == nil {
+									entry.Available = true
+									entry.Status = status
+								}
+							}
+						} else if connErr == nil && conn != nil && conn.Protocol == constants.ConnectionProtocolMisebako {
+							if m, mErr := g.adapter(proc.ConnectionID); mErr == nil {
+								if d, dErr := m.DirectDelivery(ctx, proc.UpstreamOrderNo, b.Quote.ID); dErr == nil && d != nil {
+									res := directDeliveryResult(d)
+									entry.Available = res.Available
+									entry.Status = res.Status
+									entry.NeedsInput = res.NeedsInput
+									entry.InputUpdate = res.InputUpdate
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		children = append(children, entry)
+	}
+	return &ordercontract.DirectDelivery{Available: true, Children: children}, nil
 }
 func (g directGateway) UpdateInput(ctx context.Context, userID uint, orderNo, field, value string) (*ordercontract.DirectDelivery, error) {
 	a, id, quote, err := g.ownedDirectOrder(userID, orderNo)

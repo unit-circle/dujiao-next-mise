@@ -122,6 +122,40 @@ func (h *DirectQuoteHandler) Order(c *gin.Context) {
 	response.Success(c, gin.H{"id": o.ID, "order_no": o.OrderNo, "total_amount": o.TotalAmount, "currency": o.Currency, "expires_at": o.ExpiresAt})
 }
 
+// OrderBatch accepts up to 10 quote tickets and creates one parent order with
+// one child per ticket. All tickets must belong to the same user and team.
+func (h *DirectQuoteHandler) OrderBatch(c *gin.Context) {
+	uid, ok := ginutil.GetUserID(c)
+	if !ok {
+		return
+	}
+	if !reseller.TenantOrMain(c.Request.Context()).IsMain {
+		ginutil.RespondError(c, 403, "error.mise_quote", nil)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
+	var input ordercontract.DirectBatchOrderInput
+	if c.ShouldBindJSON(&input) != nil {
+		ginutil.RespondError(c, 400, "error.mise_quote", nil)
+		return
+	}
+	if len(input.Tickets) == 0 || len(input.Tickets) > 10 {
+		ginutil.RespondError(c, 400, "error.mise_quote", nil)
+		return
+	}
+	o, err := h.quotes.OrderBatch(c.Request.Context(), uid, input.Tickets, c.ClientIP())
+	if err != nil {
+		respondDirectError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	children := make([]gin.H, 0, len(o.Children))
+	for _, child := range o.Children {
+		children = append(children, gin.H{"order_no": child.OrderNo})
+	}
+	response.Success(c, gin.H{"id": o.ID, "order_no": o.OrderNo, "total_amount": o.TotalAmount, "currency": o.Currency, "expires_at": o.ExpiresAt, "children": children})
+}
+
 func (h *DirectQuoteHandler) Delivery(c *gin.Context) {
 	uid, ok := ginutil.GetUserID(c)
 	if !ok {

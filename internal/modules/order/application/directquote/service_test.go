@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	"strings"
 	"testing"
@@ -105,6 +106,18 @@ func (f *quoteOrderFake) CreateMiseOrder(b misequote.Binding, _ string) (*orderd
 	f.calls++
 	f.binding = b
 	return &orderdomain.Order{ID: 100, UserID: b.UserID}, nil
+}
+
+func (f *quoteOrderFake) CreateMiseBatchOrder(bs []misequote.Binding, _ string) (*orderdomain.Order, error) {
+	f.calls += len(bs)
+	if len(bs) > 0 {
+		f.binding = bs[0]
+	}
+	children := make([]orderdomain.Order, 0, len(bs))
+	for i, b := range bs {
+		children = append(children, orderdomain.Order{OrderNo: fmt.Sprintf("MQB-test-%02d", i+1), UserID: b.UserID})
+	}
+	return &orderdomain.Order{ID: 200, UserID: bs[0].UserID, Children: children}, nil
 }
 
 func TestDirectQuoteAuthorizationAndNoCredentialInTicket(t *testing.T) {

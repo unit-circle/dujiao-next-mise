@@ -76,14 +76,20 @@ type DirectQuoteGateway interface {
 type DirectOrderCreator interface {
 	PreviewMiseOrder(binding misequote.Binding) (*DirectQuoteResult, error)
 	CreateMiseOrder(binding misequote.Binding, clientIP string) (*orderdomain.Order, error)
+	CreateMiseBatchOrder(bindings []misequote.Binding, clientIP string) (*orderdomain.Order, error)
 }
 type DirectQuotes interface {
 	Describe(ctx context.Context, code, tier string) (DirectTarget, error)
 	Create(ctx context.Context, userID uint, input DirectQuoteInput) (*DirectQuoteResult, error)
 	Status(ctx context.Context, userID uint, ticket string) (*DirectQuoteResult, error)
 	Order(ctx context.Context, userID uint, ticket, clientIP string) (*orderdomain.Order, error)
+	OrderBatch(ctx context.Context, userID uint, tickets []string, clientIP string) (*orderdomain.Order, error)
 	Delivery(ctx context.Context, userID uint, orderNo string) (*DirectDelivery, error)
 	UpdateInput(ctx context.Context, userID uint, orderNo, field, value string, consent bool) (*DirectDelivery, error)
+}
+
+type DirectBatchOrderInput struct {
+	Tickets []string `json:"tickets"`
 }
 
 type DirectInputUpdate struct {
@@ -93,6 +99,16 @@ type DirectInputUpdate struct {
 	Reason   string `json:"reason,omitempty"`
 }
 type DirectDelivery struct {
+	Available   bool               `json:"available"`
+	Status      string             `json:"status,omitempty"`
+	NeedsInput  *DirectInputUpdate `json:"needsInput,omitempty"`
+	InputUpdate *DirectInputUpdate `json:"inputUpdate,omitempty"`
+	Children    []DirectChildDelivery `json:"children,omitempty"`
+}
+
+// DirectChildDelivery is the per-child status inside a batch direct order.
+type DirectChildDelivery struct {
+	OrderNo     string             `json:"order_no"`
 	Available   bool               `json:"available"`
 	Status      string             `json:"status,omitempty"`
 	NeedsInput  *DirectInputUpdate `json:"needsInput,omitempty"`

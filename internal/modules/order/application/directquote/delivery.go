@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-var directOrderPattern = regexp.MustCompile(`^MQ[0-9a-f]{32}$`)
+// MQ<32hex> is the single-order form; MQB<40hex> is the batch parent form.
+var directOrderPattern = regexp.MustCompile(`^MQB?[0-9a-f]{32,40}$`)
 var directInputPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 func (s *DirectQuoteService) Delivery(ctx context.Context, userID uint, orderNo string) (*ordercontract.DirectDelivery, error) {

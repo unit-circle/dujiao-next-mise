@@ -101,7 +101,7 @@ func PositiveAmount(s string) bool {
 }
 func ValidPlan(p string) bool {
 	switch p {
-	case "go", "plus", "pro5", "pro20", "pro50", "grok_plus_month", "grok_premium_month", "grok_super_month", "grok_ultra_month", "grok_plus_year", "grok_premium_year", "grok_super_year", "grok_ultra_year", "upgrade_grok_premium_month", "upgrade_grok_super_month", "upgrade_grok_ultra_month":
+	case "go", "plus", "pro5", "pro20", "pro50", "pro100", "pro200", "pro500", "grok_plus_month", "grok_premium_month", "grok_super_month", "grok_ultra_month", "grok_plus_year", "grok_premium_year", "grok_super_year", "grok_ultra_year", "upgrade_grok_premium_month", "upgrade_grok_super_month", "upgrade_grok_ultra_month":
 		return true
 	}
 	return false

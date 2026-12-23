@@ -213,7 +213,14 @@
     "rechargePrepare": "Prepare recharge order",
     "rechargeSession": "Complete Session / Grok Cookie JSON",
     "rechargeCredentialHint": "ChatGPT: paste the complete Session JSON. Grok: paste the complete Cookie JSON containing sso and sso_rw. This input is used for this recharge and is not saved in browser storage.",
-    "rechargeOnlyDirect": "This plan uses direct account recharge"
+    "rechargeOnlyDirect": "This plan uses direct account recharge",
+    "queueAdd": "Add to combined payment",
+    "queueTitle": "Combined payment queue ({count}/{max})",
+    "queuePay": "Pay {count} together",
+    "queueRemove": "Remove from queue",
+    "queueFull": "The queue already holds {max} quotes",
+    "queueDuplicate": "This quote is already in the queue",
+    "queueExpired": "This quote has expired and cannot be queued"
   },
   "common": {
     "siteName": "Dujiao-Next",

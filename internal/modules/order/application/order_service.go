@@ -1,10 +1,13 @@
 package application
 
 import (
+	"crypto/sha256"
 	"errors"
 	teamcontract "github.com/dujiao-next/internal/modules/accountteam/contract"
 	couponapp "github.com/dujiao-next/internal/modules/coupon/application"
 	smscontract "github.com/dujiao-next/internal/modules/smsreceive/contract"
+	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -192,6 +195,7 @@ type childOrderPlan struct {
 	Product           *productdomain.Product
 	SKU               *productdomain.ProductSKU
 	Item              orderdomain.OrderItem
+	FixedOrderNo      string
 	TotalAmount       decimal.Decimal
 	MemberDiscount    decimal.Decimal
 	PromotionDiscount decimal.Decimal
@@ -288,6 +292,8 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 type orderCreateParams struct {
 	AccountTeamID            uint
 	MiseBinding              *misequote.Binding
+	MiseBindings             []misequote.Binding
+	OrderNo                  string
 	UserID                   uint
 	GuestEmail               string
 	GuestPassword            string
@@ -506,7 +512,7 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		affiliateCode = resolvedCode
 	}
 
-	if len(input.Items) == 0 {
+	if len(input.Items) == 0 && len(input.MiseBindings) == 0 {
 		return nil, ErrInvalidOrderItem
 	}
 	if s.productSKURepo == nil {
@@ -536,6 +542,17 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		}
 		if deadline.Before(expiresAt) {
 			expiresAt = deadline
+		}
+	} else if len(input.MiseBindings) > 0 {
+		orderNo = input.OrderNo
+		for _, b := range input.MiseBindings {
+			deadline := b.Quote.ExpiresAt.Add(-30 * time.Second)
+			if !deadline.After(now) {
+				return nil, ErrInvalidOrderItem
+			}
+			if deadline.Before(expiresAt) {
+				expiresAt = deadline
+			}
 		}
 	}
 	order := &orderdomain.Order{
@@ -597,7 +614,7 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				childProfit = pricingCtx.Items[idx].ProfitAmount
 			}
 			childOrder := &orderdomain.Order{
-				OrderNo:                 buildChildOrderNo(order.OrderNo, idx+1),
+				OrderNo:                 childOrderNo(order.OrderNo, plan, idx+1),
 				ParentID:                &order.ID,
 				AccountTeamID:           order.AccountTeamID,
 				UserID:                  order.UserID,
@@ -893,41 +910,86 @@ func (s *OrderService) CreateMiseOrder(binding misequote.Binding, clientIP strin
 	return result, err
 }
 
-func (s *OrderService) buildMiseOrder(input orderCreateParams) (*orderBuildResult, error) {
-	b := input.MiseBinding
-	if b == nil || b.UserID != input.UserID || input.IsGuest || (b.Quote.Currency != "CNY" && b.Quote.Currency != "USD") || !b.Quote.ExpiresAt.After(time.Now().Add(45*time.Second)) {
+// CreateMiseBatchOrder accepts 1-10 server-side quote bindings and creates one
+// parent order with one child per binding. The parent order number is derived
+// from the sorted child order numbers so retries replay deterministically.
+func (s *OrderService) CreateMiseBatchOrder(bindings []misequote.Binding, clientIP string) (*orderdomain.Order, error) {
+	if len(bindings) == 0 || len(bindings) > 10 {
 		return nil, ErrInvalidOrderItem
+	}
+	userID := bindings[0].UserID
+	accountTeamID := bindings[0].AccountTeamID
+	currency := bindings[0].Quote.Currency
+	for i := range bindings {
+		b := &bindings[i]
+		if b.UserID == 0 || b.Quote.ID == "" || b.UserID != userID || b.AccountTeamID != accountTeamID || b.Quote.Currency != currency {
+			return nil, ErrInvalidOrderItem
+		}
+	}
+	// Deterministic parent order number: hash of sorted child order numbers.
+	childNos := make([]string, len(bindings))
+	for i := range bindings {
+		childNos[i] = bindings[i].ChildOrderNo()
+	}
+	sort.Strings(childNos)
+	parentNo := fmt.Sprintf("MQB%x", sha256.Sum256([]byte(strings.Join(childNos, "|"))))[:40]
+	if old, err := s.orderStore.GetAnyByOrderNoAndUser(parentNo, userID); err != nil {
+		return nil, err
+	} else if old != nil {
+		if old.AccountTeamID != accountTeamID {
+			return nil, teamcontract.ErrConflict
+		}
+		return old, nil
+	}
+	items := make([]CreateOrderItem, 0, len(bindings))
+	for i := range bindings {
+		items = append(items, CreateOrderItem{ProductID: bindings[i].ProductID, SKUID: bindings[i].SKUID, Quantity: 1})
+	}
+	result, err := s.createOrder(orderCreateParams{UserID: userID, AccountTeamID: accountTeamID, ClientIP: clientIP, OrderNo: parentNo, MiseBindings: bindings, Items: items})
+	if err != nil {
+		if old, readErr := s.orderStore.GetAnyByOrderNoAndUser(parentNo, userID); readErr == nil && old != nil && old.AccountTeamID == accountTeamID {
+			return old, nil
+		}
+	}
+	return result, err
+}
+
+// buildMisePlan validates one binding and produces its child order plan
+// without touching coupons or aggregating totals.
+func (s *OrderService) buildMisePlan(b *misequote.Binding, input orderCreateParams) (childOrderPlan, error) {
+	if b == nil || b.UserID != input.UserID || input.IsGuest || (b.Quote.Currency != "CNY" && b.Quote.Currency != "USD") || !b.Quote.ExpiresAt.After(time.Now().Add(45*time.Second)) {
+		return childOrderPlan{}, ErrInvalidOrderItem
 	}
 	if !misequote.ValidateCodexSelection(b.Quote.SKU, b.Quote.CodexCredits) {
-		return nil, ErrInvalidOrderItem
+		return childOrderPlan{}, ErrInvalidOrderItem
 	}
 	if resolveSiteCurrency(s.settingService) != "CNY" {
-		return nil, ErrProductPriceInvalid
+		return childOrderPlan{}, ErrProductPriceInvalid
 	}
 	price, err := decimal.NewFromString(b.Retail)
 	if err != nil || !price.GreaterThan(decimal.Zero) || !price.Equal(price.Round(2)) {
-		return nil, ErrProductPriceInvalid
+		return childOrderPlan{}, ErrProductPriceInvalid
 	}
 	cost, err := b.Quote.CostCNY()
 	if err != nil || price.LessThan(cost) {
-		return nil, ErrProductPriceInvalid
+		return childOrderPlan{}, ErrProductPriceInvalid
 	}
 	p, err := s.productRepo.GetByID(strconv.FormatUint(uint64(b.ProductID), 10))
 	if err != nil {
-		return nil, err
+		return childOrderPlan{}, err
 	}
 	if p == nil || !p.IsActive {
-		return nil, ErrProductNotAvailable
+		return childOrderPlan{}, ErrProductNotAvailable
 	}
 	if err := productdomain.ValidatePurchaseQuantity(p, 1); err != nil {
-		return nil, ErrInvalidOrderItem
+		return childOrderPlan{}, ErrInvalidOrderItem
 	}
 	sku, err := s.productSKURepo.GetByID(b.SKUID)
 	if err != nil {
-		return nil, err
+		return childOrderPlan{}, err
 	}
 	if sku == nil || !sku.IsActive || sku.ProductID != p.ID {
-		return nil, ErrProductSKUInvalid
+		return childOrderPlan{}, ErrProductSKUInvalid
 	}
 	if b.Quote.CodexCredits > 0 {
 		code, fixed := misequote.CodexFixedCode(b.Quote.CodexCredits)
@@ -935,25 +997,25 @@ func (s *OrderService) buildMiseOrder(input orderCreateParams) (*orderBuildResul
 			code = misequote.CodexAnchorCode
 		}
 		if sku.SKUCode != code {
-			return nil, ErrProductSKUInvalid
+			return childOrderPlan{}, ErrProductSKUInvalid
 		}
 	}
 	customPrice, custom, err := b.Quote.CodexCustomPrice()
 	if err != nil {
-		return nil, ErrProductPriceInvalid
+		return childOrderPlan{}, ErrProductPriceInvalid
 	}
 	if custom {
 		if sku.SKUCode != misequote.CodexAnchorCode || !price.Equal(customPrice) {
-			return nil, ErrProductPriceInvalid
+			return childOrderPlan{}, ErrProductPriceInvalid
 		}
 	} else if priceForUpgrade, upgrade, priceErr := b.Quote.UpgradePrice(); priceErr != nil {
-		return nil, priceErr
+		return childOrderPlan{}, priceErr
 	} else if upgrade {
 		if p.Slug != "chatgpt-plan-upgrade" || !price.Equal(priceForUpgrade) {
-			return nil, ErrProductPriceInvalid
+			return childOrderPlan{}, ErrProductPriceInvalid
 		}
 	} else if !price.Equal(sku.PriceAmount.Decimal.Round(2)) {
-		return nil, ErrProductPriceInvalid
+		return childOrderPlan{}, ErrProductPriceInvalid
 	}
 	now := time.Now()
 	item := orderdomain.OrderItem{ProductID: p.ID, SKUID: sku.ID, TitleJSON: p.TitleJSON, SKUSnapshotJSON: jsonmap.JSON{"sku_id": sku.ID, "sku_code": b.Quote.SKU, "spec_values": sku.SpecValuesJSON}, Quantity: 1, OriginalUnitPrice: money.FromDecimal(price), UnitPrice: money.FromDecimal(price), CostPrice: money.FromDecimal(cost), OriginalTotalPrice: money.FromDecimal(price), TotalPrice: money.FromDecimal(price), FulfillmentType: constants.FulfillmentTypeUpstream, CreatedAt: now, UpdatedAt: now}
@@ -963,11 +1025,48 @@ func (s *OrderService) buildMiseOrder(input orderCreateParams) (*orderBuildResul
 	if custom {
 		item.SKUSnapshotJSON["spec_values"] = jsonmap.JSON{"Codex": strconv.Itoa(b.Quote.CodexCredits)}
 	}
-	result := &orderBuildResult{Plans: []childOrderPlan{{Product: p, SKU: sku, Item: item, TotalAmount: price, Currency: "CNY"}}, OrderItems: []orderdomain.OrderItem{item}, OriginalAmount: price, TotalAmount: price, Currency: "CNY"}
+	return childOrderPlan{Product: p, SKU: sku, Item: item, TotalAmount: price, Currency: "CNY"}, nil
+}
+
+func (s *OrderService) buildMiseOrder(input orderCreateParams) (*orderBuildResult, error) {
+	b := input.MiseBinding
+	plan, err := s.buildMisePlan(b, input)
+	if err != nil {
+		return nil, err
+	}
+	result := &orderBuildResult{Plans: []childOrderPlan{plan}, OrderItems: []orderdomain.OrderItem{plan.Item}, OriginalAmount: plan.TotalAmount, TotalAmount: plan.TotalAmount, Currency: "CNY"}
 	if err := s.applyMiseCoupon(result, input); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// buildMiseBatchOrder validates every binding, sums the plans into one parent
+// order, and assigns each child its deterministic MQ<hash>-01 order number.
+// Batch orders never apply coupons.
+func (s *OrderService) buildMiseBatchOrder(input orderCreateParams) (*orderBuildResult, error) {
+	bindings := input.MiseBindings
+	if len(bindings) == 0 || len(bindings) > 10 {
+		return nil, ErrInvalidOrderItem
+	}
+	plans := make([]childOrderPlan, 0, len(bindings))
+	items := make([]orderdomain.OrderItem, 0, len(bindings))
+	original := decimal.Zero
+	for i := range bindings {
+		plan, err := s.buildMisePlan(&bindings[i], input)
+		if err != nil {
+			return nil, err
+		}
+		plan.FixedOrderNo = bindings[i].ChildOrderNo()
+		plans = append(plans, plan)
+		items = append(items, plan.Item)
+		original = original.Add(plan.TotalAmount)
+	}
+	total := original.Round(2)
+	if !total.GreaterThan(decimal.Zero) {
+		return nil, ErrInvalidOrderAmount
+	}
+	return &orderBuildResult{Plans: plans, OrderItems: items, OriginalAmount: original, TotalAmount: total, Currency: "CNY"}, nil
 }
 
 // PreviewMiseOrder uses the same price and coupon rules as order creation,

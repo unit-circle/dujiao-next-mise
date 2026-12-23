@@ -190,6 +190,7 @@ func registerStorefrontRoutes(
 		direct.POST("", middleware.RateLimitMiddleware(redisClient, directWriteRule, middleware.KeyByUserIDAndIP), directHandler.Create)
 		direct.GET("/:ticket", middleware.RateLimitMiddleware(redisClient, directReadRule, middleware.KeyByUserIDAndIP), directHandler.Status)
 		direct.POST("/:ticket/order", middleware.RateLimitMiddleware(redisClient, directWriteRule, middleware.KeyByUserIDAndIP), directHandler.Order)
+		direct.POST("/batch-order", middleware.RateLimitMiddleware(redisClient, directWriteRule, middleware.KeyByUserIDAndIP), directHandler.OrderBatch)
 		user.GET("/direct-orders/:order_no", middleware.RateLimitMiddleware(redisClient, directReadRule, middleware.KeyByUserIDAndIP), directHandler.Delivery)
 		user.POST("/direct-orders/:order_no/input", middleware.RateLimitMiddleware(redisClient, directWriteRule, middleware.KeyByUserIDAndIP), directHandler.UpdateInput)
 		ordertransport.RegisterUserCreateRoute(user, orderCreateHandler)

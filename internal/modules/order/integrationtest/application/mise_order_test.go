@@ -14,6 +14,7 @@ import (
 	"github.com/dujiao-next/internal/shared/misequote"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/shopspring/decimal"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,6 +69,62 @@ func TestMiseOrderRejectsExpiredAndBelowCostQuotes(t *testing.T) {
 	f.db.Model(&orderdomain.Order{}).Count(&count)
 	if count != 0 {
 		t.Fatal("invalid quote created order")
+	}
+}
+
+func TestMiseBatchOrderCreatesParentWithChildrenAndReplays(t *testing.T) {
+	f := newOrderResellerSnapshotFixture(t)
+	base := misequote.Quote{ConnectionID: 3, SKU: "chatgpt-plus-us-direct", Title: "Synthetic direct product", Currency: "USD", Total: "1000", CNYRate: "7", ExpiresAt: time.Now().Add(5 * time.Minute)}
+	b1 := misequote.Binding{Quote: base, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, Retail: "100.00"}
+	b1.Quote.ID = "batch-quote-1"
+	b2 := misequote.Binding{Quote: base, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, Retail: "100.00"}
+	b2.Quote.ID = "batch-quote-2"
+	o, err := f.svc.CreateMiseBatchOrder([]misequote.Binding{b1, b2}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Children) != 2 {
+		t.Fatalf("expected 2 children, got %d", len(o.Children))
+	}
+	if !strings.HasPrefix(o.OrderNo, "MQB") {
+		t.Fatalf("batch parent order number: %s", o.OrderNo)
+	}
+	if o.TotalAmount.String() != "200.00" {
+		t.Fatalf("batch total: %s", o.TotalAmount.String())
+	}
+	// Each child's order number is its own binding-derived ChildOrderNo
+	// (MQ<hash>-01); verify parent linkage and suffix shape.
+	for _, child := range o.Children {
+		if child.ParentID == nil || *child.ParentID != o.ID {
+			t.Fatalf("child missing parent link: %+v", child)
+		}
+		if !strings.HasSuffix(child.OrderNo, "-01") {
+			t.Fatalf("child order number lacks -01 suffix: %s", child.OrderNo)
+		}
+	}
+	// Idempotent replay returns the same parent.
+	o2, err := f.svc.CreateMiseBatchOrder([]misequote.Binding{b2, b1}, "127.0.0.1")
+	if err != nil || o2.ID != o.ID {
+		t.Fatalf("batch retry created another order: %v", err)
+	}
+	var count int64
+	f.db.Model(&orderdomain.Order{}).Where("parent_id IS NULL").Count(&count)
+	if count != 1 {
+		t.Fatalf("expected 1 parent order, got %d", count)
+	}
+}
+
+func TestMiseBatchOrderRejectsMixedTeamAndEmpty(t *testing.T) {
+	f := newOrderResellerSnapshotFixture(t)
+	if _, err := f.svc.CreateMiseBatchOrder(nil, ""); err == nil {
+		t.Fatal("empty batch accepted")
+	}
+	q := misequote.Quote{ConnectionID: 3, ID: "batch-mixed", SKU: "chatgpt-plus-us-direct", Currency: "USD", Total: "1000", CNYRate: "7", ExpiresAt: time.Now().Add(5 * time.Minute)}
+	b1 := misequote.Binding{Quote: q, UserID: f.buyer.ID, ProductID: f.product.ID, SKUID: f.sku.ID, Retail: "100.00", AccountTeamID: 1}
+	b2 := b1
+	b2.AccountTeamID = 2
+	if _, err := f.svc.CreateMiseBatchOrder([]misequote.Binding{b1, b2}, ""); err == nil {
+		t.Fatal("mixed-team batch accepted")
 	}
 }
 
