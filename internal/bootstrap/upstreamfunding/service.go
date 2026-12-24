@@ -2,14 +2,18 @@ package upstreamfunding
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/crypto"
 	fundingapp "github.com/dujiao-next/internal/modules/upstreamfunding/application"
 	d "github.com/dujiao-next/internal/modules/upstreamfunding/domain"
+	"github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/anysh"
 	gw "github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/gateway"
 	store "github.com/dujiao-next/internal/modules/upstreamfunding/infrastructure/gormstore"
+	"github.com/dujiao-next/internal/platform/cardapi"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -671,4 +675,26 @@ func (s *Service) payoutClient(p d.FundingPolicy) (*gw.PayoutClient, error) {
 		return nil, payoutRead
 	}
 	return gw.NewPayoutClient(s.client, k), nil
+}
+
+func (s *Service) anyshTopupService(p d.FundingPolicy) (fundingapp.AnyshTopupService, error) {
+	var svc fundingapp.AnyshTopupService
+	if p.AnyshSecrets == "" {
+		return svc, errors.New("anysh_topup_permission")
+	}
+	raw, e := s.c.SiteConnectionService.DecryptSecret(p.AnyshSecrets)
+	var keys anysh.Credentials
+	if e != nil || json.Unmarshal([]byte(raw), &keys) != nil {
+		return svc, errors.New("anysh_topup_permission")
+	}
+	api, e := cardapi.NewClient(cardapi.Config{APIKey: keys.Key, Secret: keys.Secret, HTTPClient: s.client})
+	if e != nil {
+		return svc, errors.New("anysh_topup_permission")
+	}
+	bn, e := s.binanceService(p, true)
+	if e != nil {
+		return svc, e
+	}
+	h := sha256.Sum256([]byte(keys.Key))
+	return fundingapp.AnyshTopupService{DB: s.db, API: api, Binance: bn.API, Policy: p, Wallet: hex.EncodeToString(h[:])}, nil
 }

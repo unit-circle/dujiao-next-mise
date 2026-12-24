@@ -36,6 +36,15 @@ func (r *Store) SaveFundingPolicy(p d.FundingPolicy) error {
 		if current.Revision != prev {
 			return ErrFundingConflict
 		}
+		if current.BinanceSecrets != p.BinanceSecrets || current.AnyshSecrets != p.AnyshSecrets {
+			var count int64
+			if err := tx.Model(&d.AnyshTopup{}).Where("slot = ?", p.ConnectionID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return ErrWithdrawalInFlight
+			}
+		}
 		// A pending receipt must be looked up with the account that sent the request.
 		if current.PayoutSecrets != p.PayoutSecrets {
 			if err := expirePayouts(tx, p.ConnectionID); err != nil {

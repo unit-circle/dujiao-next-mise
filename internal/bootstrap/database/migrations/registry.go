@@ -125,6 +125,7 @@ func AutoMigrate() error {
 		&fundingdomain.BinanceOrder{},
 		&fundingdomain.BitgetPayout{},
 		&fundingdomain.AnyshDeposit{},
+		&fundingdomain.AnyshTopup{},
 		&mappingdomain.Mapping{},
 		&mappingdomain.SKUMapping{},
 		&procurementdomain.Order{},

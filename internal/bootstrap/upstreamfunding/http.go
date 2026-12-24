@@ -25,6 +25,11 @@ import (
 
 func Register(admin gin.IRoutes, c *container.Container) {
 	s := New(c)
+	admin.GET("/upstream-funding/:id/binance/anysh", s.handle("anysh-topup-list"))
+	admin.GET("/upstream-funding/:id/binance/anysh/config", s.handle("anysh-topup-config"))
+	for _, action := range []string{"create", "preview", "confirm", "check", "cancel"} {
+		admin.POST("/upstream-funding/:id/binance/anysh/"+action, s.handle("anysh-topup-"+action))
+	}
 	admin.GET("/upstream-funding/:id", s.handle("view"))
 	admin.PUT("/upstream-funding/:id", s.handle("save"))
 	admin.GET("/upstream-funding/:id/orders/:order/withdrawal", s.handle("receipt"))
@@ -148,6 +153,8 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		var result any
 		switch action {
+		case "anysh-topup-list", "anysh-topup-config", "anysh-topup-create", "anysh-topup-preview", "anysh-topup-confirm", "anysh-topup-check", "anysh-topup-cancel":
+			result, e = s.anyshTopupCommand(c, p, strings.TrimPrefix(action, "anysh-topup-"), g.Active)
 		case "bn-supplier-preview", "bn-supplier-confirm", "bn-supplier-cancel", "bn-supplier-lookup":
 			admin, ok := ginutil.GetAdminID(c)
 			var input binanceSupplierInput
@@ -355,7 +362,7 @@ func (s *Service) handle(action string) gin.HandlerFunc {
 				return
 			}
 			switch e.Error() {
-			case "anysh_read", "anysh_changed", "payout_rejected", "payout_unknown", "payout_read", "payout_amount", "payout_state", "payout_changed", "bn_state", "bn_read", "bn_amount", "bn_permission", "bn_whitelist", "bn_changed", "bn_unknown", "bn_travel", "book_entry", "evm_network":
+			case "anysh_topup_permission", "anysh_topup_read", "anysh_topup_state", "anysh_topup_amount", "anysh_topup_network", "anysh_topup_current", "anysh_topup_changed", "anysh_topup_expired", "anysh_topup_rejected", "anysh_topup_unknown", "anysh_read", "anysh_changed", "payout_rejected", "payout_unknown", "payout_read", "payout_amount", "payout_state", "payout_changed", "bn_state", "bn_read", "bn_amount", "bn_permission", "bn_whitelist", "bn_changed", "bn_unknown", "bn_travel", "book_entry", "evm_network":
 				ginutil.RespondError(c, response.CodeBadRequest, "error."+e.Error(), nil)
 				return
 			}
@@ -961,4 +968,30 @@ func (s *Service) sampler(p d.FundingPolicy) fundingapp.BalanceSampler {
 		digest := sha256.Sum256([]byte(p.AnyshSecrets))
 		return w.Balance, w.Currency, hex.EncodeToString(digest[:]), err
 	}
+}
+
+func (s *Service) anyshTopupCommand(c *gin.Context, p d.FundingPolicy, action string, active bool) (any, error) {
+	admin, ok := ginutil.GetAdminID(c)
+	if !ok || admin == 0 {
+		return nil, errors.New("anysh_topup_state")
+	}
+	// History remains visible when a credential needs updating.
+	if action == "list" {
+		return (fundingapp.AnyshTopupService{DB: s.db, Policy: p}).List()
+	}
+	svc, e := s.anyshTopupService(p)
+	if e != nil {
+		return nil, e
+	}
+	if action == "config" {
+		return svc.Config(c.Request.Context())
+	}
+	if !active && action != "check" && action != "cancel" {
+		return nil, errors.New("anysh_topup_state")
+	}
+	var in fundingapp.AnyshTopupInput
+	if c.ShouldBindJSON(&in) != nil {
+		return nil, errors.New("anysh_topup_state")
+	}
+	return svc.Command(c.Request.Context(), action, in, admin)
 }

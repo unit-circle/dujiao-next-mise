@@ -9,6 +9,7 @@ import { CreditCard, Plus, Settings2, ArrowUpRight, Wallet, Landmark } from 'luc
 import AnyshFunding from './AnyshFunding.vue'
 import type { Recipient } from './WithdrawalBook.vue'
 import BinanceSupplier from './BinanceSupplier.vue'
+import BinanceAnysh from './BinanceAnysh.vue'
 import BinanceWithdrawal from './BinanceWithdrawal.vue'
 import BitgetExchange from './BitgetExchange.vue'
 import EvmWithdrawal from './EvmWithdrawal.vue'
@@ -60,6 +61,7 @@ function startTransfer(id:'okx'|'binance'|'bitget', row?:Recipient) {
 }
 const binanceConfigured = ref(false)
 const binanceSupplier = ref(false)
+const binanceAnysh = ref(false)
 const binancePending = ref(false)
 const showSettings = ref(false)
 const exchangeConfigured = ref(false)
@@ -364,10 +366,12 @@ onUnmounted(() => clearInterval(timer))
       :configured="exchangeConfigured" :payout-configured="payoutConfigured" :wallet="savedBitget" :exchange="savedExchange" :revision="settings.revision" @saved="exchangeSaved" />
     <template v-else-if="platform === 'binance'">
       <div v-if="binanceConfigured && !initial" class="flex flex-wrap gap-2" role="group" :aria-label="tr('destination')">
-        <Button :variant="!binanceSupplier ? 'default' : 'outline'" :aria-pressed="!binanceSupplier" @click="binanceSupplier=false">{{ tr('customTransfer') }}</Button>
-        <Button :variant="binanceSupplier ? 'default' : 'outline'" :aria-pressed="binanceSupplier" @click="binanceSupplier=true">{{ tr('supplierManual') }}</Button>
+        <Button :variant="!binanceSupplier && !binanceAnysh ? 'default' : 'outline'" :aria-pressed="!binanceSupplier && !binanceAnysh" @click="binanceSupplier=false; binanceAnysh=false">{{ tr('customTransfer') }}</Button>
+        <Button :variant="binanceSupplier && !binanceAnysh ? 'default' : 'outline'" :aria-pressed="binanceSupplier && !binanceAnysh" @click="binanceSupplier=true; binanceAnysh=false">{{ tr('supplierManual') }}</Button>
+        <Button :variant="binanceAnysh ? 'default' : 'outline'" :aria-pressed="binanceAnysh" @click="binanceAnysh=true">{{ tr('atTitle') }}</Button>
       </div>
-      <BinanceSupplier v-if="binanceSupplier && binanceConfigured && !initial" :base="base" />
+      <BinanceAnysh v-if="binanceAnysh && binanceConfigured && !initial" :base="base" @setup="selectPlatform('anysh')" />
+      <BinanceSupplier v-else-if="binanceSupplier && binanceConfigured && !initial" :base="base" />
       <BinanceWithdrawal v-else :initial="initial" @leave="initial=undefined" :base="base" :configured="binanceConfigured"
         :revision="settings.revision" @saved="exchangeSaved" />
     </template>

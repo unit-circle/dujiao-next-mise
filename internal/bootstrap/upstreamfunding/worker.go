@@ -30,7 +30,16 @@ func (w *Worker) Start(ctx context.Context) error {
 	go func() { defer close(payoutDone); w.runWalletReceipts(walletCtx, w.checkPayoutBatch) }()
 	depositsDone := make(chan struct{})
 	go func() { defer close(depositsDone); w.runWalletReceipts(walletCtx, w.checkDepositBatch) }()
-	defer func() { stopWallet(); <-walletDone; <-binanceDone; <-payoutDone; <-depositsDone }()
+	topupsDone := make(chan struct{})
+	go func() { defer close(topupsDone); w.runWalletReceipts(walletCtx, w.checkAnyshTopupBatch) }()
+	defer func() {
+		stopWallet()
+		<-walletDone
+		<-binanceDone
+		<-payoutDone
+		<-depositsDone
+		<-topupsDone
+	}()
 	timer := time.NewTicker(30 * time.Second)
 	defer timer.Stop()
 	for {
@@ -211,5 +220,28 @@ func (w *Worker) checkDepositBatch(ctx context.Context) {
 		if e != nil {
 			logger.Warnw("anysh_check_failed", "connection_id", v.ConnectionID)
 		}
+	}
+}
+
+func (w *Worker) checkAnyshTopupBatch(ctx context.Context) {
+	rows, e := w.Service.db.DueAnyshTopups(time.Now().UTC())
+	if e != nil {
+		return
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		p, e := w.Service.db.FundingPolicy(row.ConnectionID)
+		if e != nil {
+			continue
+		}
+		svc, e := w.Service.anyshTopupService(p)
+		if e != nil {
+			continue
+		}
+		read, cancel := context.WithTimeout(ctx, 30*time.Second)
+		_, _ = svc.Check(read, row)
+		cancel()
 	}
 }
