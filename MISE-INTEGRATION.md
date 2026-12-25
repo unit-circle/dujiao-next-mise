@@ -223,3 +223,7 @@ CORS 只允许自己的前台域名及确有需要的本地管理 origin，例�
 运行方式及工具版本见 README。Go 和前端测试覆盖金额、票据、凭据清理、401 竞争及会话变化；`scripts/tests/` 中的浏览器回归使用合成 API 数据，真实 Passkey fixture 仅使用本地临时数据库。它们不能证明真实供应商余额、支付回调或 SMTP 一定可用，正式启用前仍需用自己的测试环境做接口联调。
 
 本项目保留 Dujiao-Next 的 GPL-3.0 许可。接口与流程参考 [Mise packages](https://github.com/misebako/packages)、[Noren](https://github.com/misebako/noren)、[GetCodex Plus store](https://github.com/getcodex-plus/store)，不包含上述商家的账户、客户数据或经营授权。
+
+## GSS 供应商直充（mise.28-gss）
+
+新增连接协议 `gss`（[gss_supplier.go](internal/upstream/gss_supplier.go)）。在后台连接配置的 `recharge_config.offers` 中为每个本地规格指定 `sku`、`title`、`plan_type`、`country`、`cost_cny`、`enabled`，可选 `operation`（默认 `subscription`，可用 `upgrade`、`credits`）与 `credit_quantity`。连接地址使用 GSS 的回环地址（例如 `http://127.0.0.1:18120`），`ApiSecret` 保存共享的 `GSS_SUPPLIER_API_KEY`。顾客仍在前端支付；付款后的采购任务把 session 与套餐发给 GSS，只有 GSS 返回 `completed` 才把采购单标记为上游成功。GSS 返回 `attention/failed` 时继续保留采购处理中，由站长在 GSS 核对卡款与充值结果，不在店铺侧自动退款。GSS 连接不参与旧 Mise 目录定时同步，避免把已映射的本地 Codex 商品按 Mise SKU 判定为删除；本地商品/SKU 上下架由店铺后台维护。

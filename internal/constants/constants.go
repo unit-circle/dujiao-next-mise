@@ -439,6 +439,7 @@ const (
 	ConnectionProtocolDujiaoNext       = "dujiao-next"
 	ConnectionProtocolMisebako         = "misebako"
 	ConnectionProtocolMerchantRecharge = "merchant_recharge"
+	ConnectionProtocolGss              = "gss"
 )
 
 // API 凭证状态常量

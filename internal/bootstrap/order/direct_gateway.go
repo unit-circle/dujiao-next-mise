@@ -51,19 +51,23 @@ func (g directGateway) adapter(connectionID uint) (*upstream.MisebakoAdapter, er
 	return m, nil
 }
 
-func (g directGateway) rechargeAdapter(connectionID uint) (*upstream.MerchantRechargeAdapter, error) {
+func isRechargeProtocol(protocol string) bool {
+	return protocol == recharge.Protocol || protocol == constants.ConnectionProtocolGss
+}
+
+func (g directGateway) rechargeAdapter(connectionID uint) (upstream.RechargeAdapter, error) {
 	c, err := g.c.SiteConnectionService.GetByID(connectionID)
 	if err != nil {
 		return nil, err
 	}
-	if c == nil || c.Status != constants.ConnectionStatusActive || c.Protocol != recharge.Protocol {
+	if c == nil || c.Status != constants.ConnectionStatusActive || !isRechargeProtocol(c.Protocol) {
 		return nil, orderapp.ErrDirectQuote
 	}
 	a, err := g.c.SiteConnectionService.GetAdapter(c)
 	if err != nil {
 		return nil, err
 	}
-	m, ok := a.(*upstream.MerchantRechargeAdapter)
+	m, ok := a.(upstream.RechargeAdapter)
 	if !ok {
 		return nil, orderapp.ErrDirectQuote
 	}
@@ -130,7 +134,7 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 			if err != nil {
 				return t, err
 			}
-			if conn == nil || (conn.Protocol != constants.ConnectionProtocolMisebako && conn.Protocol != recharge.Protocol) || conn.Status != constants.ConnectionStatusActive {
+			if conn == nil || (conn.Protocol != constants.ConnectionProtocolMisebako && !isRechargeProtocol(conn.Protocol)) || conn.Status != constants.ConnectionStatusActive {
 				continue
 			}
 			if t.ConnectionID != 0 {
@@ -142,7 +146,7 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 			t.Retail = sku.PriceAmount.Decimal.StringFixed(2)
 			t.SKU = strings.TrimSuffix(code, "-code") + "-direct"
 			t.CodexCredits = misequote.CodexFixedCredits(code)
-			t.PreparationOnly = conn.Protocol == recharge.Protocol
+			t.PreparationOnly = isRechargeProtocol(conn.Protocol)
 			if custom {
 				t.SKU = misequote.CodexCustomSKU
 				t.Retail = ""
@@ -151,7 +155,8 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 		}
 	}
 	if t.PreparationOnly {
-		if tier != "" || t.CodexCredits != 0 || t.SKU == misequote.CodexCustomSKU {
+		if tier != "" || t.SKU == misequote.CodexCustomSKU ||
+			(t.CodexCredits != 0 && misequote.CodexFixedCredits(t.SKU) != t.CodexCredits) {
 			return t, orderapp.ErrDirectQuote
 		}
 		a, err := g.rechargeAdapter(t.ConnectionID)
@@ -279,7 +284,8 @@ func sameRechargeQuote(a, b misequote.Quote) bool {
 }
 
 func validRechargePreparation(t ordercontract.DirectTarget, id string, p *upstream.RechargePreparation) bool {
-	if p == nil || id == "" || p.Quote.ID != id || p.Quote.ConnectionID != t.ConnectionID || p.Quote.SKU != t.SKU || !p.Quote.ExpiresAt.After(time.Now()) || p.Quote.Currency != "CNY" || p.Quote.CNYRate != "" || p.Quote.CodexCredits != 0 || p.Quote.CodexPricing != nil {
+	credits := misequote.CodexFixedCredits(t.SKU)
+	if p == nil || id == "" || p.Quote.ID != id || p.Quote.ConnectionID != t.ConnectionID || p.Quote.SKU != t.SKU || !p.Quote.ExpiresAt.After(time.Now()) || p.Quote.Currency != "CNY" || p.Quote.CNYRate != "" || p.Quote.CodexCredits != credits || p.Quote.CodexPricing != nil {
 		return false
 	}
 	if p.Offer.SKU != strings.TrimSuffix(t.SKU, "-direct")+"-code" || !p.Offer.Enabled || p.Offer.Title != p.Quote.Title || !recharge.PositiveAmount(p.Offer.CostCNY) {
@@ -333,7 +339,7 @@ func (g directGateway) ownedDirectOrder(userID uint, orderNo string) (upstream.A
 	if err != nil {
 		return nil, "", "", err
 	}
-	if conn != nil && conn.Protocol == recharge.Protocol {
+	if conn != nil && isRechargeProtocol(conn.Protocol) {
 		if b.AutoRefundOnRelease {
 			return nil, "", "", orderapp.ErrDirectQuote
 		}
@@ -364,7 +370,7 @@ func (g directGateway) Delivery(ctx context.Context, userID uint, orderNo string
 	if a == nil {
 		return &ordercontract.DirectDelivery{Available: false}, nil
 	}
-	if rechargeAdapter, ok := a.(*upstream.MerchantRechargeAdapter); ok {
+	if rechargeAdapter, ok := a.(upstream.RechargeAdapter); ok {
 		// Procurement owns GetOrder and all upstream mutations. This endpoint
 		// reads its persisted status only, including ambiguous verification.
 		status, err := rechargeAdapter.RechargeStatus(quote)
@@ -403,7 +409,7 @@ func (g directGateway) batchDelivery(ctx context.Context, userID uint, parent *o
 					var b misequote.Binding
 					if json.Unmarshal([]byte(raw), &b) == nil && b.UserID == userID && b.ChildOrderNo() == child.OrderNo && b.Quote.ConnectionID == proc.ConnectionID {
 						conn, connErr := g.c.SiteConnectionService.GetByID(proc.ConnectionID)
-						if connErr == nil && conn != nil && conn.Protocol == recharge.Protocol && !b.AutoRefundOnRelease {
+						if connErr == nil && conn != nil && isRechargeProtocol(conn.Protocol) && !b.AutoRefundOnRelease {
 							if ra, raErr := g.rechargeAdapter(proc.ConnectionID); raErr == nil {
 								if status, stErr := ra.RechargeStatus(b.Quote.ID); stErr == nil {
 									entry.Available = true

@@ -43,6 +43,13 @@ func (s *Service) SyncProduct(mappingID uint) error {
 	if conn == nil {
 		return siteconnectioncontract.ErrNotFound
 	}
+	// GSS direct-delivery offers are preparation-only and their product/SKU
+	// availability is operated explicitly by the shop; catalog polling must not
+	// deactivate a local product merely because its supplier SKU differs from
+	// the Mise-compatible upstream product id.
+	if conn.Protocol == constants.ConnectionProtocolGss {
+		return nil
+	}
 
 	adapter, err := s.connections.GetAdapter(conn)
 	if err != nil {

@@ -402,6 +402,9 @@ func (s *Service) GetAdapter(conn *siteconnectiondomain.Connection) (upstream.Ad
 	if conn.Protocol == recharge.Protocol {
 		return upstream.NewMerchantRechargeAdapter(adapterConn, s.uploadsDir, s.supplierRefs(), s.encryptKey)
 	}
+	if conn.Protocol == constants.ConnectionProtocolGss {
+		return upstream.NewGssSupplierAdapter(adapterConn, s.uploadsDir, s.supplierRefs(), s.encryptKey)
+	}
 	return upstream.NewAdapter(adapterConn, s.uploadsDir, s.supplierRefs())
 }
 
