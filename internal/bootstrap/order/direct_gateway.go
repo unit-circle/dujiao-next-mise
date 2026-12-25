@@ -100,12 +100,21 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 			return t, err
 		}
 		for _, conn := range connections {
+			if conn.Protocol == constants.ConnectionProtocolGss && conn.Status == constants.ConnectionStatusActive {
+				t.ConnectionID = conn.ID
+				t.PreparationOnly = true
+				break
+			}
+		}
+		if t.ConnectionID == 0 {
+		for _, conn := range connections {
 			if conn.Protocol == constants.ConnectionProtocolMisebako {
 				if t.ConnectionID != 0 {
 					return t, orderapp.ErrDirectQuote
 				}
 				t.ConnectionID = conn.ID
 			}
+		}
 		}
 		t.ProductID = p.ID
 		t.SKUID = skus[0].ID
@@ -155,7 +164,7 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 		}
 	}
 	if t.PreparationOnly {
-		if tier != "" || t.SKU == misequote.CodexCustomSKU ||
+		if t.SKU == misequote.CodexCustomSKU ||
 			(t.CodexCredits != 0 && misequote.CodexFixedCredits(t.SKU) != t.CodexCredits) {
 			return t, orderapp.ErrDirectQuote
 		}
