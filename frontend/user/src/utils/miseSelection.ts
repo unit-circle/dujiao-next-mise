@@ -25,12 +25,16 @@ export const querySku = (value: unknown): string =>
 export const isMiseUpgrade = (product: { slug?: string } | null | undefined): boolean =>
   product?.slug === 'chatgpt-plan-upgrade'
 
+const MISE_COUNTRIES = ['tz', 'us', 'ph', 'cl', 'eg', 'se']
 const MISE_CATALOG_SKUS = new Set([
-  'chatgpt-go-eg-code', 'chatgpt-go-us-code',
-  'chatgpt-plus-50-off-ph-code', 'chatgpt-plus-50-off-jp-code', 'chatgpt-plus-50-off-us-code',
-  'chatgpt-plus-ph-code', 'chatgpt-plus-eg-code', 'chatgpt-plus-us-code',
-  'chatgpt-pro-100-cl-code', 'chatgpt-pro-100-eg-code', 'chatgpt-pro-100-ph-code', 'chatgpt-pro-100-us-code',
-  'chatgpt-pro-200-ph-code', 'chatgpt-pro-200-us-code', 'chatgpt-pro-500-cl-code', 'chatgpt-pro-500-us-code',
+  ...MISE_COUNTRIES.flatMap(country => [
+    `chatgpt-go-${country}-code`,
+    `chatgpt-plus-50-off-${country}-code`,
+    `chatgpt-plus-${country}-code`,
+    `chatgpt-pro-100-${country}-code`,
+    `chatgpt-pro-200-${country}-code`,
+    `chatgpt-pro-500-${country}-code`,
+  ]),
   'codex-credits-250-code', 'codex-credits-500-code', 'codex-credits-1000-code', 'codex-credits-2000-code', 'codex-credits-2500-code',
 ])
 
