@@ -278,9 +278,18 @@ func (g *GssSupplierAdapter) Prepare(sku string, inputs map[string]string) (stri
 		}
 	}
 	raw := strings.TrimSpace(inputs["session"])
-	var token map[string]json.RawMessage
-	if len(raw) == 0 || len(raw) > 128*1024 || json.Unmarshal([]byte(raw), &token) != nil || len(token) == 0 {
+	email := strings.ToLower(strings.TrimSpace(inputs["email"]))
+	if raw == "" && email == "" {
 		return "", time.Time{}, errors.New("invalid recharge credentials")
+	}
+	if raw != "" {
+		var token map[string]json.RawMessage
+		if len(raw) > 128*1024 || json.Unmarshal([]byte(raw), &token) != nil || len(token) == 0 {
+			return "", time.Time{}, errors.New("invalid recharge credentials")
+		}
+	}
+	if email != "" && (len(email) > 254 || !strings.Contains(email, "@") || strings.ContainsAny(email, " \t\r\n")) {
+		return "", time.Time{}, errors.New("invalid renewal email")
 	}
 	if _, err := decimal.NewFromString(offer.CostCNY); err != nil {
 		return "", time.Time{}, recharge.ErrConfig
@@ -293,7 +302,8 @@ func (g *GssSupplierAdapter) Prepare(sku string, inputs map[string]string) (stri
 		q.CodexCredits = offer.CreditQuantity
 	}
 	prep, _ := json.Marshal(RechargePreparation{Quote: q, Offer: o})
-	encrypted, err := crypto.Encrypt(g.key, raw)
+	secretJSON, _ := json.Marshal(map[string]string{"session": raw, "email": email})
+	encrypted, err := crypto.Encrypt(g.key, string(secretJSON))
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -405,7 +415,7 @@ func (g *GssSupplierAdapter) CreateOrder(ctx context.Context, req CreateUpstream
 	if err != nil || encrypted == "" {
 		return nil, errors.New("recharge credentials unavailable")
 	}
-	session, err := crypto.Decrypt(g.key, encrypted)
+	secretRaw, err := crypto.Decrypt(g.key, encrypted)
 	if err != nil {
 		return nil, errors.New("recharge credentials unavailable")
 	}
@@ -416,8 +426,19 @@ func (g *GssSupplierAdapter) CreateOrder(ctx context.Context, req CreateUpstream
 			break
 		}
 	}
-	payload := map[string]any{"external_ref": req.DownstreamOrderNo, "session": session,
+	payload := map[string]any{"external_ref": req.DownstreamOrderNo,
 		"plan": gssPlan(offer.PlanType), "country": offer.Country, "operation": offer.Operation}
+	var secret map[string]string
+	if json.Unmarshal([]byte(secretRaw), &secret) == nil && (secret["session"] != "" || secret["email"] != "") {
+		if secret["session"] != "" {
+			payload["session"] = secret["session"]
+		}
+		if secret["email"] != "" {
+			payload["email"] = secret["email"]
+		}
+	} else {
+		payload["session"] = secretRaw
+	}
 	if offer.CreditQuantity > 0 {
 		payload["credit_quantity"] = offer.CreditQuantity
 	}

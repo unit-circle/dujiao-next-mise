@@ -166,7 +166,14 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 		if _, ok := a.Offer(t.SKU); !ok {
 			return t, orderapp.ErrDirectQuote
 		}
-		t.Fields = []ordercontract.QuoteField{{Key: "session", Label: "Session JSON", Type: "credential", Control: "textarea", MaxLength: 128 * 1024}}
+		if _, ok := a.(*upstream.GssSupplierAdapter); ok {
+			t.Fields = []ordercontract.QuoteField{
+				{Key: "email", Label: "续费邮箱", Type: "text", MaxLength: 254, Description: "只需填写已保存过 session 的账号邮箱"},
+				{Key: "session", Label: "ChatGPT session（首次使用填写，续费可不填）", Type: "credential", Control: "textarea", MaxLength: 128 * 1024, Optional: true},
+			}
+		} else {
+			t.Fields = []ordercontract.QuoteField{{Key: "session", Label: "Session JSON", Type: "credential", Control: "textarea", MaxLength: 128 * 1024}}
+		}
 		return t, nil
 	}
 	a, err := g.adapter(t.ConnectionID)
@@ -185,7 +192,7 @@ func (g directGateway) Resolve(ctx context.Context, code, tier string) (ordercon
 
 func (g directGateway) Start(ctx context.Context, t ordercontract.DirectTarget, inputs map[string]string) (string, time.Time, error) {
 	if t.PreparationOnly {
-		if len(inputs) != 1 || inputs["session"] == "" {
+		if len(inputs) == 0 {
 			return "", time.Time{}, orderapp.ErrDirectQuote
 		}
 		a, err := g.rechargeAdapter(t.ConnectionID)
