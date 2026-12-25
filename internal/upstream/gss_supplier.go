@@ -44,6 +44,7 @@ type gssOffer struct {
 	CostCNY        string `json:"cost_cny"`
 	Operation      string `json:"operation,omitempty"`
 	CreditQuantity int    `json:"credit_quantity,omitempty"`
+	PromoDiscountPercentage float64 `json:"promo_discount_percentage,omitempty"`
 	Enabled        bool   `json:"enabled"`
 }
 
@@ -114,6 +115,9 @@ func parseGssConfig(raw jsonmap.JSON) (gssConfig, error) {
 			return c, recharge.ErrConfig
 		}
 		if o.Operation != "credits" && gssPlan(o.PlanType) == "" {
+			return c, recharge.ErrConfig
+		}
+		if o.PromoDiscountPercentage != 0 && (o.PromoDiscountPercentage != 50 || o.PlanType != "plus" || o.Operation != "subscription") {
 			return c, recharge.ErrConfig
 		}
 		seen[o.SKU] = true
@@ -416,6 +420,9 @@ func (g *GssSupplierAdapter) CreateOrder(ctx context.Context, req CreateUpstream
 		"plan": gssPlan(offer.PlanType), "country": offer.Country, "operation": offer.Operation}
 	if offer.CreditQuantity > 0 {
 		payload["credit_quantity"] = offer.CreditQuantity
+	}
+	if offer.PromoDiscountPercentage > 0 {
+		payload["promo_discount_percentage"] = offer.PromoDiscountPercentage
 	}
 	state := gssOrderState{PreparationID: id, LocalOrderNo: req.DownstreamOrderNo, Status: "processing"}
 	stateBytes, _ := json.Marshal(state)
