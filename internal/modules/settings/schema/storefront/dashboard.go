@@ -45,7 +45,7 @@ func DefaultDashboardSetting() DashboardSetting {
 			TopChannelsLimit: 5,
 		},
 		Accounting: DashboardAccountingSetting{
-			RefundReversesCost: false,
+			RefundReversesCost: true,
 		},
 	})
 }

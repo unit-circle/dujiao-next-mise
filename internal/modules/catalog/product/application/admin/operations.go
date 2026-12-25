@@ -33,14 +33,6 @@ func (s *AdminService) Delete(id string) error {
 		return productcontract.ErrProductHasStock
 	}
 
-	orderCount, err := s.orders.CountOrderItemsByProduct(product.ID)
-	if err != nil {
-		return err
-	}
-	if orderCount > 0 {
-		return productcontract.ErrProductHasOrderRecord
-	}
-
 	return s.transactions.WithinTransaction(func(repositories DeleteRepositories) error {
 		if err := repositories.CardSecrets.DeleteByProduct(product.ID); err != nil {
 			return err
