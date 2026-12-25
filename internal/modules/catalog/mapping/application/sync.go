@@ -507,6 +507,13 @@ func (s *Service) SyncConnectionStock(connectionID uint, connMappings []mappingd
 	if err != nil || conn == nil {
 		return fmt.Errorf("get connection %d: %w", connectionID, err)
 	}
+	// GSS prep-only offers are not a Mise-style catalog: the shop maps the
+	// already-active local SKU codes directly and must not be deactivated by
+	// scheduled stock polling. Explicit operator actions still change local
+	// product/SKU availability.
+	if conn.Protocol == constants.ConnectionProtocolGss {
+		return nil
+	}
 
 	adapter, err := s.connections.GetAdapter(conn)
 	if err != nil {
